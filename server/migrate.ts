@@ -61,6 +61,20 @@ export function runMigrations(): MigrationResult {
     console.error('[migrate] 补 device_tool_overrides.reason 列失败', error)
   }
 
+  // 1a) feedback.merged_into / merged_at：把重复反馈链接并合并到另一条（GitHub 式引用）
+  try {
+    const columns = tableColumns('feedback')
+    if (columns.length > 0 && !columns.includes('merged_into')) {
+      database.exec('ALTER TABLE feedback ADD COLUMN merged_into TEXT')
+    }
+    if (columns.length > 0 && !columns.includes('merged_at')) {
+      database.exec('ALTER TABLE feedback ADD COLUMN merged_at TEXT')
+    }
+    database.exec('CREATE INDEX IF NOT EXISTS idx_feedback_merged ON feedback(merged_into)')
+  } catch (error) {
+    console.error('[migrate] 补 feedback.merged_into 列失败', error)
+  }
+
   // 1b) content_diagrams.kind / sort_order（1.1 的库里还没有这两列）
   try {
     const columns = tableColumns('content_diagrams')

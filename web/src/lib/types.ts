@@ -315,6 +315,14 @@ export interface FeedbackItem {
   closedAt: string | null
   device: { sn: string; model: string; grade: string } | null
   messageCount: number
+  /** 已合并到哪条反馈（GitHub 式引用合并），为空表示独立跟踪 */
+  mergedInto: string | null
+  mergedIntoNumber: string | null
+  mergedIntoTitle: string | null
+  mergedIntoStatus: string | null
+  mergedAt: string | null
+  /** 有多少条重复反馈合并到了本条 */
+  mergedCount: number
 }
 
 export interface FeedbackMessage {
@@ -346,6 +354,15 @@ export interface FeedbackListResponse {
 export interface FeedbackDetailResponse {
   feedback: FeedbackItem
   messages: FeedbackMessage[]
+}
+
+export interface FeedbackLookup {
+  id: string
+  number: string
+  title: string
+  status: string
+  mergedInto: string | null
+  created: string
 }
 
 export interface FeedbackStats {

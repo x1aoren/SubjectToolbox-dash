@@ -68,10 +68,15 @@ interface FeedbackRow {
   updated_at: string
   last_reply_at: string | null
   closed_at: string | null
+  merged_into: string | null
+  merged_at: string | null
   device_model: string | null
   device_grade: string | null
   assignee_name: string | null
   message_count: number
+  merged_count: number
+  target_title: string | null
+  target_status: string | null
 }
 
 function feedbackJson(row: FeedbackRow) {
@@ -104,6 +109,12 @@ function feedbackJson(row: FeedbackRow) {
     updatedAt: row.updated_at,
     lastReplyAt: row.last_reply_at,
     closedAt: row.closed_at,
+    mergedInto: row.merged_into ?? null,
+    mergedIntoNumber: row.merged_into ? String(row.merged_into).slice(-6).toUpperCase() : null,
+    mergedIntoTitle: row.target_title ?? null,
+    mergedIntoStatus: row.target_status ?? null,
+    mergedAt: row.merged_at ?? null,
+    mergedCount: num(row.merged_count),
     device: row.sn
       ? {
           sn: row.sn,
@@ -118,10 +129,29 @@ function feedbackJson(row: FeedbackRow) {
 const LIST_SELECT = `
   SELECT f.*, d.model AS device_model, d.grade AS device_grade,
          u.display_name AS assignee_name,
-         (SELECT COUNT(*) FROM feedback_messages m WHERE m.feedback_id = f.id) AS message_count
+         t.title AS target_title, t.status AS target_status,
+         (SELECT COUNT(*) FROM feedback_messages m WHERE m.feedback_id = f.id) AS message_count,
+         (SELECT COUNT(*) FROM feedback child WHERE child.merged_into = f.id) AS merged_count
   FROM feedback f
   LEFT JOIN devices d ON d.sn = f.sn
-  LEFT JOIN users u ON u.id = f.assignee_id`
+  LEFT JOIN users u ON u.id = f.assignee_id
+  LEFT JOIN feedback t ON t.id = f.merged_into`
+
+/** 沿合并链找到最终目标，顺手挡掉环形链接。 */
+function resolveMergeRoot(id: string): string {
+  let current = id
+  for (let depth = 0; depth < 8; depth += 1) {
+    const row = one<{ merged_into: string | null }>(
+      'SELECT merged_into FROM feedback WHERE id = ?',
+      current,
+    )
+    if (!row) return current
+    const next = row.merged_into ? String(row.merged_into) : ''
+    if (!next || next === current) return current
+    current = next
+  }
+  return current
+}
 
 function detail(request: FastifyRequest, id: string) {
   const user = requirePermission(request, 'feedback.view')
@@ -268,8 +298,163 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
     return { ...paged(rows.map(feedbackJson), total, page), staff }
   })
 
+  app.get('/api/feedback/lookup', async (request) => {
+    requirePermission(request, 'feedback.view')
+    const number = queryString(request, 'number').replace(/^#/, '').toUpperCase()
+    if (!/^[A-Z0-9]{4,10}$/.test(number)) {
+      fail(400, 'invalid_number', '反馈编号格式不正确，应为 6 位字母数字，例如 #A1B2C3')
+    }
+    const row = one<{
+      id: string
+      title: string
+      status: string
+      merged_into: string | null
+      created_at: string
+    }>(
+      `SELECT id, title, status, merged_into, created_at FROM feedback
+       WHERE UPPER(SUBSTR(id, -6)) = ? LIMIT 1`,
+      number,
+    )
+    if (!row) fail(404, 'not_found', '没有找到这个编号的反馈')
+    return {
+      feedback: {
+        id: row.id,
+        number,
+        title: row.title,
+        status: row.status,
+        mergedInto: row.merged_into ?? null,
+        created: row.created_at,
+      },
+    }
+  })
+
   app.get('/api/feedback/:id', async (request) => {
     const id = String((request.params as Row).id)
+    return detail(request, id)
+  })
+
+  /** 把重复反馈链接并合并到另一条：progress 以目标反馈为准，可随时取消。 */
+  app.post('/api/feedback/:id/link', async (request) => {
+    const user = requirePermission(request, 'feedback.manage')
+    const id = String((request.params as Row).id)
+    const body = (request.body ?? {}) as { targetId?: string; number?: string }
+    const row = db().prepare('SELECT * FROM feedback WHERE id = ?').get(id) as
+      | FeedbackRow
+      | undefined
+    if (!row) fail(404, 'not_found', '反馈不存在')
+
+    let targetId = body.targetId ? String(body.targetId).trim() : ''
+    if (!targetId && body.number) {
+      const number = String(body.number).replace(/^#/, '').trim().toUpperCase()
+      if (!/^[A-Z0-9]{4,10}$/.test(number)) fail(400, 'invalid_number', '反馈编号格式不正确')
+      const found = one<{ id: string }>(
+        'SELECT id FROM feedback WHERE UPPER(SUBSTR(id, -6)) = ? LIMIT 1',
+        number,
+      )
+      if (!found) fail(404, 'not_found', '没有找到这个编号的反馈')
+      targetId = found.id
+    }
+    if (!targetId) fail(400, 'missing_target', '请选择要链接的反馈')
+    if (targetId === id) fail(400, 'self_link', '不能把反馈链接到自己')
+
+    const targetRow = db().prepare('SELECT * FROM feedback WHERE id = ?').get(targetId) as
+      | FeedbackRow
+      | undefined
+    if (!targetRow) fail(404, 'not_found', '目标反馈不存在')
+
+    const rootId = resolveMergeRoot(targetId)
+    if (rootId === id) fail(400, 'link_cycle', '这些反馈已经互相链接，不能形成环')
+    const rootRow = db().prepare('SELECT * FROM feedback WHERE id = ?').get(rootId) as
+      | FeedbackRow
+      | undefined
+    if (!rootRow) fail(404, 'not_found', '目标反馈不存在')
+    if (String(rootId) === String(row.merged_into ?? '')) {
+      fail(400, 'already_linked', '这条反馈已经合并到该反馈了')
+    }
+
+    const at = nowIso()
+    const rootNumber = String(rootId).slice(-6).toUpperCase()
+    const rootClosedAt = rootRow.status === 'resolved' || rootRow.status === 'closed' ? at : null
+    db().exec('BEGIN')
+    try {
+      db()
+        .prepare(
+          `UPDATE feedback SET merged_into = ?, merged_at = ?, status = ?, closed_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(rootId, at, rootRow.status, rootClosedAt, at, id)
+      // 已经合并到本条的子反馈一并改挂到最终目标，避免出现多级链路
+      db()
+        .prepare(
+          `UPDATE feedback SET merged_into = ?, merged_at = ?, status = ?, closed_at = ?, updated_at = ?
+           WHERE merged_into = ?`,
+        )
+        .run(rootId, at, rootRow.status, rootClosedAt, at, id)
+      db()
+        .prepare(
+          `INSERT INTO feedback_messages(feedback_id, author_type, author_id, author_name, body, internal, created_at)
+           VALUES(?,'system',NULL,'系统',?,0,?)`,
+        )
+        .run(
+          id,
+          `${user.displayName} 把这条反馈链接并合并到 #${rootNumber}「${rootRow.title}」，后续进度与回复以那条反馈为准。`,
+          at,
+        )
+      db().exec('COMMIT')
+    } catch (error) {
+      db().exec('ROLLBACK')
+      throw error
+    }
+
+    audit(
+      request,
+      user,
+      'feedback.link',
+      'feedback',
+      id,
+      row.title,
+      `链接并合并到 #${rootNumber}「${rootRow.title}」`,
+    )
+    return detail(request, id)
+  })
+
+  app.delete('/api/feedback/:id/link', async (request) => {
+    const user = requirePermission(request, 'feedback.manage')
+    const id = String((request.params as Row).id)
+    const row = db().prepare('SELECT * FROM feedback WHERE id = ?').get(id) as
+      | FeedbackRow
+      | undefined
+    if (!row) fail(404, 'not_found', '反馈不存在')
+    if (!row.merged_into) fail(400, 'not_linked', '这条反馈没有链接到其他反馈')
+
+    const previous = String(row.merged_into)
+    const at = nowIso()
+    db().exec('BEGIN')
+    try {
+      db()
+        .prepare('UPDATE feedback SET merged_into = NULL, merged_at = NULL, updated_at = ? WHERE id = ?')
+        .run(at, id)
+      db()
+        .prepare(
+          `INSERT INTO feedback_messages(feedback_id, author_type, author_id, author_name, body, internal, created_at)
+           VALUES(?,'system',NULL,'系统',?,0,?)`,
+        )
+        .run(id, `${user.displayName} 取消了与 #${previous.slice(-6).toUpperCase()} 的合并，本反馈恢复独立跟踪进度。`, at)
+      db().exec('COMMIT')
+    } catch (error) {
+      db().exec('ROLLBACK')
+      throw error
+    }
+
+    audit(
+      request,
+      user,
+      'feedback.unlink',
+      'feedback',
+      id,
+      row.title,
+      `取消与 #${previous.slice(-6).toUpperCase()} 的合并`,
+    )
     return detail(request, id)
   })
 
@@ -294,7 +479,7 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
       .run(id, 'staff', user.id, user.displayName, text, internal ? 1 : 0, at)
 
     let nextStatus = row.status
-    if (!internal && row.status === 'pending') nextStatus = 'in_progress'
+    if (!internal && !row.merged_into && row.status === 'pending') nextStatus = 'in_progress'
     db()
       .prepare(
         `UPDATE feedback SET status = ?, last_reply_at = CASE WHEN ? = 1 THEN last_reply_at ELSE ? END,
@@ -409,6 +594,13 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
       if (!(STATUSES as readonly string[]).includes(body.status)) {
         fail(400, 'invalid_status', '未知的反馈状态')
       }
+      if (row.merged_into) {
+        fail(
+          409,
+          'merged_feedback',
+          `这条反馈已合并到 #${String(row.merged_into).slice(-6).toUpperCase()}，请在目标反馈上更新进度`,
+        )
+      }
       nextStatus = body.status
       updates.push('status = ?')
       values.push(nextStatus)
@@ -477,6 +669,18 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
     db()
       .prepare(`UPDATE feedback SET ${updates.join(', ')} WHERE id = ?`)
       .run(...values)
+
+    // 合并进来的反馈跟随目标反馈的进度，客户端会看到同步后的状态
+    if (nextStatus !== row.status) {
+      db()
+        .prepare('UPDATE feedback SET status = ?, closed_at = ?, updated_at = ? WHERE merged_into = ?')
+        .run(
+          nextStatus,
+          nextStatus === 'resolved' || nextStatus === 'closed' ? at : null,
+          at,
+          id,
+        )
+    }
 
     audit(request, user, 'feedback.update', 'feedback', id, row.title, notes.join('；'))
     return detail(request, id)

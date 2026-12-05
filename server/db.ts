@@ -153,7 +153,9 @@ CREATE TABLE IF NOT EXISTS feedback (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   last_reply_at TEXT,
-  closed_at TEXT
+  closed_at TEXT,
+  merged_into TEXT,
+  merged_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status);
 CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);

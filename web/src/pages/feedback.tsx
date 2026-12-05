@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ArrowRight,
+  GitCommitHorizontal,
   Inbox,
   MessageSquare,
   Monitor,
   RefreshCw,
+  RotateCcw,
   Send,
   Tag,
   Trash2,
   UserRound,
 } from 'lucide-react'
-import { del, patch, post } from '../lib/api'
+import { api, del, patch, post } from '../lib/api'
 import { errorMessage, useAuth, useToast } from '../lib/app-context'
 import { useApi, useDebounced } from '../lib/useApi'
 import { notifyUnreadChanged } from '../lib/unread'
@@ -27,8 +30,9 @@ import {
 import type {
   FeedbackDetailResponse,
   FeedbackListResponse,
-  FeedbackStats,
+  FeedbackLookup,
   FeedbackMessage,
+  FeedbackStats,
   StaffMember,
 } from '../lib/types'
 import {
@@ -101,6 +105,11 @@ export function FeedbackPage(): React.JSX.Element {
   const [tagText, setTagText] = useState('')
   const [deleteMessage, setDeleteMessage] = useState<FeedbackMessage | null>(null)
   const [deletingMessage, setDeletingMessage] = useState(false)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [linkNumber, setLinkNumber] = useState('')
+  const [linking, setLinking] = useState(false)
+  const [unlinking, setUnlinking] = useState(false)
+  const [refLookup, setRefLookup] = useState<Record<string, FeedbackLookup | 'none'>>({})
 
   const list = useApi<FeedbackListResponse>(
     `/api/feedback?status=${status}&type=${type}&priority=${priority}&assignee=${assignee}&sort=${sort}&q=${encodeURIComponent(debouncedQ)}&page=${page}&pageSize=15`,
@@ -144,6 +153,93 @@ export function FeedbackPage(): React.JSX.Element {
     setSelected(id)
     setReply('')
     setInternal(false)
+  }
+
+  // 管理员回复里出现 #编号 时先查一遍目标反馈，命中后可以直接引用合并
+  const refNumbers = useMemo(() => {
+    const numbers = new Set<string>()
+    for (const message of messages) {
+      if (message.authorType === 'system') continue
+      for (const match of message.body.matchAll(/#([A-Za-z0-9]{4,10})/g)) {
+        const number = match[1]
+        if (number) numbers.add(number.toUpperCase())
+      }
+    }
+    return [...numbers].slice(0, 6)
+  }, [messages])
+
+  useEffect(() => {
+    const pending = refNumbers.filter((number) => refLookup[number] === undefined)
+    if (pending.length === 0) return
+    let cancelled = false
+    void Promise.all(
+      pending.map(async (number) => {
+        try {
+          const result = await api<{ feedback: FeedbackLookup }>(
+            `/api/feedback/lookup?number=${encodeURIComponent(number)}`,
+          )
+          return [number, result.feedback] as const
+        } catch {
+          return [number, 'none'] as const
+        }
+      }),
+    ).then((entries) => {
+      if (cancelled) return
+      setRefLookup((previous) => {
+        const next = { ...previous }
+        for (const [number, value] of entries) next[number] = value
+        return next
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [refNumbers, refLookup])
+
+  const linkFeedback = async (payload: { number?: string; targetId?: string }): Promise<void> => {
+    if (!selected) return
+    setLinking(true)
+    try {
+      await post(`/api/feedback/${selected}/link`, payload)
+      toast('已链接并合并，客户端会同步显示提示', 'success')
+      setLinkOpen(false)
+      setLinkNumber('')
+      refreshAll()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setLinking(false)
+    }
+  }
+
+  const unlinkFeedback = async (): Promise<void> => {
+    if (!selected) return
+    setUnlinking(true)
+    try {
+      await del(`/api/feedback/${selected}/link`)
+      toast('已取消合并，反馈恢复独立跟踪', 'success')
+      refreshAll()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setUnlinking(false)
+    }
+  }
+
+  const linkCandidateFor = (
+    body: string,
+  ): { number: string; target: FeedbackLookup } | null => {
+    if (!canManage || !feedback || feedback.mergedInto) return null
+    for (const match of body.matchAll(/#([A-Za-z0-9]{4,10})/g)) {
+      const number = match[1]
+      if (!number) continue
+      const key = number.toUpperCase()
+      const target = refLookup[key]
+      if (target && target !== 'none' && target.id !== feedback.id) {
+        return { number: key, target }
+      }
+    }
+    return null
   }
 
   const updateField = async (body: Record<string, unknown>, message: string): Promise<void> => {
@@ -316,6 +412,10 @@ export function FeedbackPage(): React.JSX.Element {
                       <div className="flex items-center gap-1.5">
                         <span className="truncate text-[12.5px] font-medium text-ink">{item.title}</span>
                         {item.priority === 'urgent' ? <Badge tone="red">紧急</Badge> : null}
+                        {item.mergedIntoNumber ? (
+                          <Badge tone="violet">已合并 #{item.mergedIntoNumber}</Badge>
+                        ) : null}
+                        {item.mergedCount > 0 ? <Badge tone="neutral">+{item.mergedCount}</Badge> : null}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-faint">
                         <span className="font-mono">#{item.number}</span>
@@ -499,7 +599,7 @@ export function FeedbackPage(): React.JSX.Element {
                 </div>
                 <div>
                   <div className="mb-1 text-[10px] text-faint">状态</div>
-                  {canManage ? (
+                  {canManage && !feedback.mergedInto ? (
                     <Select
                       value={feedback.status}
                       disabled={updating}
@@ -513,9 +613,14 @@ export function FeedbackPage(): React.JSX.Element {
                       ))}
                     </Select>
                   ) : (
-                    <Badge tone={(FEEDBACK_STATUS[feedback.status] ?? FEEDBACK_STATUS.pending!).tone}>
-                      {(FEEDBACK_STATUS[feedback.status] ?? FEEDBACK_STATUS.pending!).label}
-                    </Badge>
+                    <div className="flex items-center gap-1.5">
+                      <Badge tone={(FEEDBACK_STATUS[feedback.status] ?? FEEDBACK_STATUS.pending!).tone}>
+                        {(FEEDBACK_STATUS[feedback.status] ?? FEEDBACK_STATUS.pending!).label}
+                      </Badge>
+                      {feedback.mergedInto ? (
+                        <span className="text-[10px] text-faint">跟随 #{feedback.mergedIntoNumber}</span>
+                      ) : null}
+                    </div>
                   )}
                 </div>
                 <div>
@@ -588,6 +693,79 @@ export function FeedbackPage(): React.JSX.Element {
                 ) : null}
               </div>
 
+              {feedback.mergedIntoNumber ? (
+                <div className="mt-3 rounded-xl border border-violet/30 bg-violet-soft/45 p-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <GitCommitHorizontal size={12} className="text-violet" />
+                    <span className="text-[11.5px] text-ink">
+                      已链接并合并到{' '}
+                      <span className="font-mono">#{feedback.mergedIntoNumber}</span>
+                      {feedback.mergedIntoTitle ? `「${feedback.mergedIntoTitle}」` : ''}
+                    </span>
+                    {feedback.mergedIntoStatus ? (
+                      <Badge
+                        tone={
+                          (FEEDBACK_STATUS[feedback.mergedIntoStatus] ?? FEEDBACK_STATUS.pending!).tone
+                        }
+                      >
+                        {(FEEDBACK_STATUS[feedback.mergedIntoStatus] ?? FEEDBACK_STATUS.pending!).label}
+                      </Badge>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-faint">
+                    客户端会显示「已链接到其他反馈 · 内容大致一致」的提示，进度与公开回复跟随目标反馈，可随时取消。
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (feedback.mergedInto) openFeedback(feedback.mergedInto)
+                      }}
+                      className="flex items-center gap-1 text-[10.5px] text-brand transition hover:text-brand-strong"
+                    >
+                      查看目标反馈
+                      <ArrowRight size={11} />
+                    </button>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() => void unlinkFeedback()}
+                        disabled={unlinking}
+                        className="flex items-center gap-1 text-[10.5px] text-danger transition hover:opacity-80 disabled:opacity-50"
+                      >
+                        <RotateCcw size={11} />
+                        {unlinking ? '取消中…' : '取消合并'}
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="mt-3 rounded-xl border border-dashed border-line bg-surface-2/50 px-3 py-2">
+                  <div className="flex items-center gap-1.5">
+                    <GitCommitHorizontal size={12} className="text-faint" />
+                    <span className="text-[11px] font-medium text-ink">关联并合并重复反馈</span>
+                    {feedback.mergedCount > 0 ? (
+                      <span className="text-[10px] text-muted">已合并 {feedback.mergedCount} 条</span>
+                    ) : null}
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLinkNumber('')
+                          setLinkOpen(true)
+                        }}
+                        className="ml-auto rounded-full border border-line px-2 py-0.5 text-[10px] text-brand transition hover:bg-surface-3 hover:text-brand-strong"
+                      >
+                        关联其他反馈
+                      </button>
+                    ) : null}
+                  </div>
+                  <p className="mt-1 text-[10px] leading-4 text-faint">
+                    用户重复提交、内容基本一致的，可以在回复里写 #编号 后一键链接；合并后客户端会显示链接提示，进度同步跟随目标反馈。
+                  </p>
+                </div>
+              )}
+
               {feedback.device ? (
                 <div className="mt-3 flex items-center gap-2 border-t border-line/70 pt-2.5">
                   <Monitor size={12} className="text-faint" />
@@ -622,6 +800,8 @@ export function FeedbackPage(): React.JSX.Element {
                   }
                   const isStaff = message.authorType === 'staff'
                   const isInternal = message.internal
+                  const candidate =
+                    isStaff && !isInternal ? linkCandidateFor(message.body) : null
                   return (
                     <div
                       key={message.id}
@@ -670,6 +850,22 @@ export function FeedbackPage(): React.JSX.Element {
                         >
                           {message.body}
                         </div>
+                        {candidate ? (
+                          <div className="mt-1.5 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => void linkFeedback({ targetId: candidate.target.id })}
+                              disabled={linking}
+                              title={`把这条反馈链接并合并到 #${candidate.number}「${candidate.target.title}」`}
+                              className="flex max-w-full items-center gap-1 rounded-full border border-violet/30 bg-violet-soft px-2 py-0.5 text-[10px] text-violet transition hover:opacity-80 disabled:opacity-50"
+                            >
+                              <GitCommitHorizontal size={10} className="shrink-0" />
+                              <span className="truncate">
+                                引用 #{candidate.number}「{candidate.target.title}」· 链接并合并
+                              </span>
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   )
@@ -726,6 +922,45 @@ export function FeedbackPage(): React.JSX.Element {
       </Modal>
 
       <Modal
+        open={linkOpen}
+        onClose={() => setLinkOpen(false)}
+        title="关联并合并其他反馈"
+        description="用于用户重复提交、内容基本一致的反馈。合并后这条反馈的进度与公开回复跟随目标反馈，客户端会显示链接提示，也可以随时取消。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setLinkOpen(false)}>
+              取消
+            </Button>
+            <Button
+              size="sm"
+              icon={<GitCommitHorizontal size={12} />}
+              loading={linking}
+              disabled={!linkNumber.trim()}
+              onClick={() => void linkFeedback({ number: linkNumber.trim() })}
+            >
+              链接并合并
+            </Button>
+          </>
+        }
+      >
+        <Input
+          value={linkNumber}
+          onChange={(event) => setLinkNumber(event.target.value)}
+          placeholder="#A1B2C3"
+          autoFocus
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && linkNumber.trim()) {
+              event.preventDefault()
+              void linkFeedback({ number: linkNumber.trim() })
+            }
+          }}
+        />
+        <p className="mt-2 text-[10.5px] text-faint">
+          编号就是反馈标题左侧的 6 位字母数字；管理员回复里写「#编号」，这里也会自动出现「链接并合并」入口。
+        </p>
+      </Modal>
+
+      <Modal
         open={tagOpen}
         onClose={() => setTagOpen(false)}
         title="编辑标签"
@@ -761,7 +996,7 @@ export function FeedbackPage(): React.JSX.Element {
 
       <div className="mt-3 flex items-center justify-between text-[10.5px] text-faint">
         <span>
-          反馈来自客户端「设置 → 意见反馈」，设备 SN 用于定位问题，不包含学生姓名。
+          反馈来自客户端「设置 → 意见反馈」，设备 SN 用于定位问题，不包含学生姓名；重复反馈可用 #编号 引用合并。
         </span>
         <span className="flex items-center gap-1.5" style={{ color: toneStyle('neutral').color }}>
           <span className="h-1.5 w-1.5 rounded-full bg-positive" />

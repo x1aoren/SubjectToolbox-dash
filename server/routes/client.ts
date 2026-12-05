@@ -69,6 +69,40 @@ function feedbackPublic(row: Row) {
        WHERE feedback_id = ? AND internal = 0 ORDER BY created_at ASC, id ASC`,
     )
     .all(String(row.id)) as Row[]
+
+  // 被合并的反馈：把目标反馈的编号、标题、状态和公开回复一并下发，
+  // 客户端据此提示「已链接到别的反馈」并同步显示那边的进度。
+  let linked: Row | null = null
+  const mergedInto = row.merged_into ? String(row.merged_into) : ''
+  if (mergedInto) {
+    const target = db().prepare('SELECT * FROM feedback WHERE id = ?').get(mergedInto) as
+      | Row
+      | undefined
+    if (target) {
+      // 只下发目标反馈的公开回复与流转记录：另一台设备提交的原始内容不外泄
+      const targetMessages = db()
+        .prepare(
+          `SELECT author_type, author_name, body, created_at FROM feedback_messages
+           WHERE feedback_id = ? AND internal = 0 AND author_type <> 'user'
+           ORDER BY created_at ASC, id ASC`,
+        )
+        .all(mergedInto) as Row[]
+      linked = {
+        id: mergedInto,
+        number: mergedInto.slice(-6).toUpperCase(),
+        title: String(target.title),
+        status: String(target.status),
+        updatedAt: String(target.updated_at),
+        messages: targetMessages.map((message) => ({
+          authorType: message.author_type as string,
+          authorName: message.author_name as string,
+          body: message.body as string,
+          createdAt: message.created_at as string,
+        })),
+      }
+    }
+  }
+
   return {
     id: String(row.id),
     number: String(row.id).slice(-6).toUpperCase(),
@@ -80,6 +114,8 @@ function feedbackPublic(row: Row) {
     appVersion: (row.app_version as string) ?? '',
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
+    mergedInto: mergedInto || null,
+    linked,
     messages: messages.map((message) => ({
       authorType: message.author_type as string,
       authorName: message.author_name as string,
@@ -536,7 +572,8 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
          VALUES(?,'user',NULL,'设备用户',?,0,?)`,
       )
       .run(id, content, at)
-    const reopened = row.status === 'resolved' || row.status === 'closed'
+    const merged = Boolean(row.merged_into)
+    const reopened = !merged && (row.status === 'resolved' || row.status === 'closed')
     db()
       .prepare(
         `UPDATE feedback SET status = ?, closed_at = NULL, last_reply_at = ?, updated_at = ? WHERE id = ?`,
