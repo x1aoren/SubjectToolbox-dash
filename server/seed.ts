@@ -523,11 +523,6 @@ function buildConfig(options: { includeDraftExtras: boolean }) {
       forceUpdate: false,
       updateNotes: `${RELEASES[0]!.headline}：新增汉语词典 70,113 条、函数定义域与 0.85× 字号；函数编辑器整体翻新。`,
     },
-    content: {
-      version: '2026.11.14',
-      rollout: 100,
-      notes: '随 1.1.0 发布：汉语词典词库、语法 49 篇校对、方程式扩充至 508 条、公式扩充至 281 条。',
-    },
     tools: toolEntries,
     announcements,
     features: [

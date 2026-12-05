@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   CalendarClock,
   Layers,
@@ -11,7 +12,9 @@ import {
 import { errorMessage, useAuth, useCatalog, useToast } from '../lib/app-context'
 import { useDraftConfig } from '../lib/use-draft'
 import { fromLocalInput, toLocalInput } from '../lib/date-input'
-import { formatPercent, compareVersions } from '../lib/format'
+import { compareVersions } from '../lib/format'
+import { useApi } from '../lib/useApi'
+import type { ContentVersionsResponse } from '../lib/types'
 import { PublishDialog, SaveBar } from '../components/publish-dialog'
 import {
   Badge,
@@ -32,6 +35,9 @@ export function ControlReleasePage(): React.JSX.Element {
   const { toast } = useToast()
   const { payload, draft, setDraft, dirty, saving, save, reset, reload } = useDraftConfig()
   const [publishOpen, setPublishOpen] = useState(false)
+  // 内容版本现在由「内容更新」页独立管理，这里只读当前生效版本做一个入口
+  const contentApi = useApi<ContentVersionsResponse>('/api/content/versions')
+  const contentVersion = contentApi.data?.active.version ?? null
   const canEdit = can('config.edit')
   const canPublish = can('config.publish')
 
@@ -46,8 +52,6 @@ export function ControlReleasePage(): React.JSX.Element {
 
   const updateRelease = (patch: Partial<typeof draft.release>): void =>
     setDraft({ ...draft, release: { ...draft.release, ...patch } })
-  const updateContent = (patch: Partial<typeof draft.content>): void =>
-    setDraft({ ...draft, content: { ...draft.content, ...patch } })
   const updateMaintenance = (patch: Partial<typeof draft.maintenance>): void =>
     setDraft({ ...draft, maintenance: { ...draft.maintenance, ...patch } })
 
@@ -154,70 +158,25 @@ export function ControlReleasePage(): React.JSX.Element {
           <Card>
             <CardHeader
               title="内容清单"
-              description="离线内容（古诗词、词库、方程式）的版本与灰度"
+              description="古诗词、语法、公式与交互示意图的云端版本"
               action={<Layers size={15} className="text-faint" />}
             />
-            <div className="space-y-3.5 p-5 pt-3">
-              <Field label="内容版本" hint="对应 assets/content/manifest.json 的版本号">
-                <Input
-                  value={draft.content.version}
-                  disabled={!canEdit}
-                  onChange={(event) => updateContent({ version: event.target.value })}
-                  className="font-mono"
-                />
-              </Field>
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="field-label mb-0">灰度比例</span>
-                  <span className="num text-[13px] font-semibold text-ink">
-                    {draft.content.rollout}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  step={5}
-                  value={draft.content.rollout}
-                  disabled={!canEdit}
-                  onChange={(event) => updateContent({ rollout: Number(event.target.value) })}
-                  className="mt-2 h-1.5 w-full cursor-pointer appearance-none rounded-full bg-surface-3 accent-[var(--brand)]"
-                  style={{ accentColor: 'var(--brand)' }}
-                />
-                <div className="mt-1.5 flex items-center justify-between">
-                  <span className="text-[10px] text-faint">按设备 SN 哈希分桶，同一设备结果稳定</span>
-                  <div className="flex gap-1">
-                    {[0, 25, 50, 100].map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        disabled={!canEdit}
-                        onClick={() => updateContent({ rollout: value })}
-                        className={cn(
-                          'rounded px-1.5 py-0.5 text-[10px] transition',
-                          draft.content.rollout === value
-                            ? 'bg-brand-soft text-brand-strong'
-                            : 'text-faint hover:text-ink',
-                        )}
-                      >
-                        {value}%
-                      </button>
-                    ))}
-                  </div>
-                </div>
+            <div className="space-y-3 p-5 pt-3">
+              <div className="flex items-baseline justify-between">
+                <span className="field-label mb-0">当前生效版本</span>
+                <span className="num text-[15px] font-semibold text-ink">
+                  v{contentVersion ?? '—'}
+                </span>
               </div>
-              <Field label="内容说明">
-                <Textarea
-                  value={draft.content.notes}
-                  disabled={!canEdit}
-                  onChange={(event) => updateContent({ notes: event.target.value })}
-                  rows={2}
-                  maxLength={200}
-                />
-              </Field>
-              <div className="rounded-lg bg-surface-2 px-3 py-2 text-[10.5px] leading-4 text-faint">
-                当前 {formatPercent(draft.content.rollout / 100, 0)} 的设备会命中这份内容；其余设备继续使用已缓存版本。
-              </div>
+              <p className="text-[11px] leading-5 text-muted">
+                内容与云端配置分开管理：改一条诗词、补一张示意图都在「内容更新」页发布，
+                发布后所有设备下次同步即生效，不再有灰度。
+              </p>
+              <Link to="/content">
+                <Button size="sm" variant="outline" icon={<Layers size={13} />}>
+                  打开内容更新
+                </Button>
+              </Link>
             </div>
           </Card>
 

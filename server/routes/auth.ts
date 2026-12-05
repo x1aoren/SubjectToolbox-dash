@@ -37,7 +37,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     return {
       workspaceName: settings.workspace_name ?? '学科工具箱',
       orgName: settings.org_name ?? '',
-      version: '1.0.0',
+      version: '1.1.0',
       counts,
       production: IS_PRODUCTION,
       demoMode: demo,

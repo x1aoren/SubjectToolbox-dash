@@ -93,7 +93,10 @@ function SidebarFooter(): React.JSX.Element {
         </button>
       ) : null}
       <div className="mt-1 flex items-center justify-between px-2 py-1">
-        <span className="text-[10px] text-faint">v1.0{demoLabel}</span>
+        <span className="text-[10px] text-faint">
+          v{(meta?.version ?? '1.1.0').split('.').slice(0, 2).join('.')}
+          {demoLabel}
+        </span>
         <button
           type="button"
           onClick={async () => {

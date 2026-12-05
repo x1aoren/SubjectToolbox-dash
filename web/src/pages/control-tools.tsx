@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Power, Rocket, Save, Undo2 } from 'lucide-react'
+import { CornerDownRight, Power, Rocket, Save, Undo2 } from 'lucide-react'
 import { useAuth, useCatalog, useToast } from '../lib/app-context'
 import { useDraftConfig } from '../lib/use-draft'
 import { errorMessage } from '../lib/app-context'
@@ -55,6 +55,31 @@ export function ControlToolsPage(): React.JSX.Element {
       ? tool.channels.filter((item) => item !== channel)
       : [...tool.channels, channel]
     updateTool(toolId, { channels: next.length > 0 ? next : tool.channels })
+  }
+
+  // 层级排版：父工具一行，受管控的示意图子项紧跟在它下面。
+  // 目录顺序是「主工具 + 子项」，平铺会让「细胞分裂图」跑到列表末尾，看不出它属于谁。
+  const childrenByParent = new Map<string, Array<(typeof draft.tools)[number]>>()
+  for (const tool of draft.tools) {
+    const parentId = toolById.get(tool.toolId)?.parentId
+    if (!parentId) continue
+    const list = childrenByParent.get(parentId) ?? []
+    list.push(tool)
+    childrenByParent.set(parentId, list)
+  }
+  const childCountByParent = new Map<string, number>()
+  const orderedRows: Array<{ tool: (typeof draft.tools)[number]; depth: 0 | 1 }> = []
+  for (const tool of draft.tools) {
+    if (toolById.get(tool.toolId)?.parentId) continue
+    orderedRows.push({ tool, depth: 0 })
+    const children = childrenByParent.get(tool.toolId) ?? []
+    if (children.length > 0) childCountByParent.set(tool.toolId, children.length)
+    for (const child of children) orderedRows.push({ tool: child, depth: 1 })
+  }
+  // 父工具不在目录里（理论上不会发生）时，子项降级成独立行，不能凭空消失
+  for (const [parentId, children] of childrenByParent) {
+    if (toolById.has(parentId)) continue
+    for (const child of children) orderedRows.push({ tool: child, depth: 0 })
   }
 
   const enabledCount = draft.tools.filter((tool) => tool.enabled).length
@@ -143,30 +168,45 @@ export function ControlToolsPage(): React.JSX.Element {
               </tr>
             </thead>
             <tbody>
-              {draft.tools.map((tool) => {
+              {orderedRows.map(({ tool, depth }) => {
                 const meta = toolById.get(tool.toolId)
-                const parent = meta?.parentId ? toolById.get(meta.parentId) : undefined
                 const kindMeta = TOOL_KIND_META[meta?.kind ?? 'tool'] ?? TOOL_KIND_META.tool!
+                const childCount = depth === 0 ? childCountByParent.get(tool.toolId) ?? 0 : 0
                 return (
-                  <tr key={tool.toolId} className={cn(!tool.enabled && 'opacity-60')}>
+                  <tr
+                    key={tool.toolId}
+                    className={cn(!tool.enabled && 'opacity-60', depth > 0 && 'bg-surface-2/50')}
+                  >
                     <td>
-                      <div className="flex items-center gap-2.5">
+                      <div className={cn('flex items-center gap-2.5', depth > 0 && 'pl-7')}>
+                        {depth > 0 ? (
+                          <CornerDownRight size={12} className="shrink-0 text-faint" />
+                        ) : null}
                         <ToolBadge
                           icon={meta?.icon}
                           glyph={meta?.glyph}
                           subjectId={meta?.subjectId}
-                          size={28}
+                          size={depth > 0 ? 24 : 28}
                         />
                         <div className="min-w-0">
                           <div className="flex min-w-0 items-center gap-1.5">
-                            <div className="truncate text-[12.5px] font-medium text-ink">
-                              {parent ? <span className="text-muted">{parent.title} › </span> : null}
+                            <div
+                              className={cn(
+                                'truncate text-[12.5px] font-medium',
+                                depth > 0 ? 'text-muted' : 'text-ink',
+                              )}
+                            >
                               {meta?.title ?? tool.toolId}
                             </div>
                             {meta?.kind && meta.kind !== 'tool' ? (
                               <Badge tone={kindMeta.tone} className="shrink-0">
                                 {kindMeta.label}
                               </Badge>
+                            ) : null}
+                            {childCount > 0 ? (
+                              <span className="shrink-0 rounded-full bg-surface-3 px-1.5 text-[10px] text-faint">
+                                {childCount} 张图
+                              </span>
                             ) : null}
                           </div>
                           <div className="flex items-center gap-1 text-[10px] text-faint">

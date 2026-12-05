@@ -11,6 +11,7 @@ import {
 } from '../config-domain.js'
 import { TOOLS, TOOL_BY_ID } from '../catalog.js'
 import { clampReason, clearOverrides, overrideMap, overrideRows, setOverride } from '../overrides.js'
+import { activeContent } from '../content-domain.js'
 
 type Row = Record<string, unknown>
 
@@ -92,11 +93,12 @@ function overridePayload(sn: string) {
     | undefined
   if (!device) fail(404, 'not_found', '设备不存在')
   const config = revisionJson(activeRevision())
-  const base = effectiveConfig(config, {
-    version: device.app_version,
-    channel: device.channel,
-    sn,
-  })
+  const base = effectiveConfig(
+    config,
+    { version: device.app_version, channel: device.channel, sn },
+    undefined,
+    activeContent(),
+  )
   const rows = overrideRows(sn)
   const rowMap = new Map(rows.map((row) => [row.toolId, row]))
   const globalReasonById = new Map(config.tools.map((tool) => [tool.toolId, tool.disabledReason]))
@@ -284,7 +286,7 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
     const sn = clampText(query.sn, 64) || 'stb-preview-device'
     const config = source === 'draft' ? parseStoredConfig(state().draft_json) : revisionJson(activeRevision())
     const overrides = overrideMap(sn)
-    const effective = effectiveConfig(config, { version, channel, sn }, overrides)
+    const effective = effectiveConfig(config, { version, channel, sn }, overrides, activeContent())
     return {
       source,
       revision: revisionSummary(activeRevision()),

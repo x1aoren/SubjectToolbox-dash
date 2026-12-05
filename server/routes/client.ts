@@ -1,9 +1,15 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { createHash } from 'node:crypto'
 import { validateApiKey } from '../auth.js'
 import { db, getSetting, nowIso } from '../db.js'
 import { clampText, fail } from '../http.js'
 import { effectiveConfig, parseStoredConfig, type RemoteConfig } from '../config-domain.js'
+import {
+  activeContent,
+  contentChangelog,
+  contentManifest,
+  normalizePath,
+  readContentBlob,
+} from '../content-domain.js'
 import { TOOL_BY_ID } from '../catalog.js'
 import { overrideMap } from '../overrides.js'
 import { allow } from '../rate-limit.js'
@@ -54,10 +60,6 @@ function authorizeClient(request: FastifyRequest, feature: 'telemetry' | 'feedba
 
 function deviceRow(sn: string): Row | undefined {
   return db().prepare('SELECT * FROM devices WHERE sn = ?').get(sn) as Row | undefined
-}
-
-function bucketOf(sn: string): number {
-  return (createHash('sha1').update(sn).digest().readUInt32BE(0) % 100) + 1
 }
 
 function feedbackPublic(row: Row) {
@@ -168,7 +170,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       fail(429, 'too_many_requests', '配置拉取过于频繁，请稍后再试')
     }
     const { config, revision } = publishedConfig()
-    const effective = effectiveConfig(config, { version, channel, sn }, overrideMap(sn))
+    const effective = effectiveConfig(config, { version, channel, sn }, overrideMap(sn), activeContent())
     reply.header('Cache-Control', 'no-store')
     return { revision, ...effective }
   })
@@ -191,6 +193,9 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       ok: true,
       revision: publishedConfig().revision,
       deviceOverrides: deviceOverrideMark(sn),
+      // 内容版本随心跳一起带回来：客户端比对本地版本，落后才去拉清单，
+      // 不必为了「有没有新内容」额外发一次请求。
+      contentVersion: activeContent().version,
       serverTime: nowIso(),
     }
   })
@@ -245,7 +250,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
 
     const toolsSynced = syncClientTools(sn, body.tools, at)
     const { config, revision } = publishedConfig()
-    const effective = effectiveConfig(config, { version, channel, sn }, overrideMap(sn))
+    const effective = effectiveConfig(config, { version, channel, sn }, overrideMap(sn), activeContent())
     return {
       ok: true,
       serverTime: at,
@@ -550,6 +555,59 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true, feedback: feedbackPublic({ ...row, status: reopened ? 'pending' : row.status, updated_at: at }) }
   })
 
-  // 让预览接口与客户端看到的桶一致，保留给调试面板使用
-  void bucketOf
+  /* ------------------------------------------------------------------
+   * 内容下发（1.1 起，不再灰度）
+   * ---------------------------------------------------------------- */
+
+  // 内容清单：客户端带上本地版本，服务端版本不更高时只回一个小响应。
+  app.get('/v1/content/manifest', async (request) => {
+    authorizeClient(request, 'config')
+    const query = request.query as Row
+    const local = Number(query.v ?? 0) || 0
+    const sn = clampText(query.sn, 64) || 'anonymous'
+    if (!allow(`content:${sn}`, 240, 3_600_000)) {
+      fail(429, 'too_many_requests', '内容检查过于频繁，请稍后再试')
+    }
+    const active = activeContent()
+    if (active.version <= 0) {
+      return { ok: true, contentVersion: 0, upToDate: true, files: [], diagrams: [] }
+    }
+    if (local >= active.version) {
+      return { ok: true, contentVersion: active.version, upToDate: true }
+    }
+    const manifest = contentManifest(active.version)
+    if (!manifest) fail(404, 'content_missing', '内容清单不存在')
+    return { ok: true, ...manifest }
+  })
+
+  // 内容更新日志：客户端「设置 → 关于 → 内容更新日志」用，按版本新→旧排列。
+  app.get('/v1/content/changelog', async (request) => {
+    authorizeClient(request, 'config')
+    const query = request.query as Row
+    const sn = clampText(query.sn, 64) || 'anonymous'
+    if (!allow(`clog:${sn}`, 120, 3_600_000)) {
+      fail(429, 'too_many_requests', '请求过于频繁，请稍后再试')
+    }
+    return { ok: true, entries: contentChangelog(30) }
+  })
+
+  // 单文件下载：路径必须出现在该版本的清单里，避免变成任意文件读取。
+  app.get('/v1/content/file', async (request, reply) => {
+    authorizeClient(request, 'config')
+    const query = request.query as Row
+    const sn = clampText(query.sn, 64) || 'anonymous'
+    if (!allow(`contentfile:${sn}`, 900, 3_600_000)) {
+      fail(429, 'too_many_requests', '下载过于频繁，请稍后再试')
+    }
+    const normalized = normalizePath(clampText(query.path, 200))
+    if (!normalized) fail(400, 'invalid_path', '路径不合法')
+    const requested = Number(query.v ?? 0) || 0
+    const version = requested > 0 ? requested : activeContent().version
+    const blob = readContentBlob(version, normalized)
+    if (!blob) fail(404, 'not_found', '文件不存在或不在该版本的清单里')
+    reply.header('Content-Type', 'application/octet-stream')
+    reply.header('Content-Length', String(blob.length))
+    reply.header('Cache-Control', 'public, max-age=604800, immutable')
+    return reply.send(blob)
+  })
 }

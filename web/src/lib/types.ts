@@ -400,7 +400,7 @@ export interface RemoteConfig {
     forceUpdate: boolean
     updateNotes: string
   }
-  content: { version: string; rollout: number; notes: string }
+  content: { version: string; notes: string }
   tools: ToolConfig[]
   announcements: Announcement[]
   features: FeatureFlag[]
@@ -456,7 +456,7 @@ export interface ConfigPreview {
       updateAvailable: boolean
       updateRequired: boolean
     }
-    content: { version: string; notes: string; available: boolean; bucket: number }
+    content: { version: number; notes: string }
     tools: Record<string, {
       enabled: boolean
       reason?: string
@@ -676,4 +676,64 @@ export interface PurgeResponse {
     auditLogs: number
   }
   after: DataSummary
+}
+
+/* ------------------------------------------------------------------ */
+/* 内容版本（1.1 起：JSON / HTML 云端更新，不再灰度）                   */
+/* ------------------------------------------------------------------ */
+
+export type ContentKind = 'json' | 'html' | 'sqlite'
+
+export interface ContentFile {
+  path: string
+  sha256: string
+  bytes: number
+  kind: ContentKind
+}
+
+export interface ContentDiagram {
+  id: string
+  parentId: string
+  title: string
+  summary: string
+  glyph: string
+  tag: string
+  path: string
+  keywords: string[]
+  managedId: string
+  /** html = 可交互页面；image = 静态图片 */
+  kind: 'html' | 'image'
+  sortOrder?: number
+}
+
+export interface ContentChangeItem {
+  kind: 'NEW' | 'IMPROVE' | 'FIX'
+  text: string
+}
+
+export interface ContentVersionSummary {
+  version: number
+  notes: string
+  createdAt: string
+  createdByName: string
+  minAppVersionCode: number
+  fileCount: number
+  totalBytes: number
+  diagramCount: number
+  changeCount: number
+  active: boolean
+}
+
+export interface ContentVersionDetail extends ContentVersionSummary {
+  files: ContentFile[]
+  diagrams: ContentDiagram[]
+  removedPaths: string[]
+  changes: ContentChangeItem[]
+}
+
+export interface ContentVersionsResponse {
+  ok: boolean
+  active: { version: number; notes: string }
+  diagramParents: Array<{ id: string; title: string; subjectId: string }>
+  versions: ContentVersionSummary[]
 }

@@ -58,7 +58,6 @@ function initialProductionConfig(): RemoteConfig {
       forceUpdate: false,
       updateNotes: '',
     },
-    content: { version: '1', rollout: 100, notes: '' },
     tools: TOOLS.map((tool) => ({
       toolId: tool.id,
       enabled: true,

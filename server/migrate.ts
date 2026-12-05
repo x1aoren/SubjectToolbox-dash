@@ -13,6 +13,7 @@ import { validateConfig } from './config-domain.js'
 
 export interface MigrationResult {
   addedReasonColumn: boolean
+  addedDiagramKind: boolean
   revisionsNormalized: number
   draftNormalized: boolean
   skipped: number
@@ -35,6 +36,7 @@ function tableColumns(table: string): string[] {
 export function runMigrations(): MigrationResult {
   const result: MigrationResult = {
     addedReasonColumn: false,
+    addedDiagramKind: false,
     revisionsNormalized: 0,
     draftNormalized: false,
     skipped: 0,
@@ -52,6 +54,21 @@ export function runMigrations(): MigrationResult {
   } catch (error) {
     // 并发启动等极端情况：列已存在或数据库不可写，都不应阻止启动
     console.error('[migrate] 补 device_tool_overrides.reason 列失败', error)
+  }
+
+  // 1b) content_diagrams.kind / sort_order（1.1 的库里还没有这两列）
+  try {
+    const columns = tableColumns('content_diagrams')
+    if (columns.length > 0 && !columns.includes('kind')) {
+      database.exec("ALTER TABLE content_diagrams ADD COLUMN kind TEXT NOT NULL DEFAULT 'html'")
+      result.addedDiagramKind = true
+    }
+    if (columns.length > 0 && !columns.includes('sort_order')) {
+      database.exec('ALTER TABLE content_diagrams ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0')
+      result.addedDiagramKind = true
+    }
+  } catch (error) {
+    console.error('[migrate] 补 content_diagrams.kind 列失败', error)
   }
 
   // 2) 归一化已发布修订

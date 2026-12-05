@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { fail } from './http.js'
 import { TOOLS, TOOL_BY_ID } from './catalog.js'
 
@@ -50,11 +49,6 @@ export interface RemoteConfig {
     minSupportedVersion: string
     forceUpdate: boolean
     updateNotes: string
-  }
-  content: {
-    version: string
-    rollout: number
-    notes: string
   }
   tools: ToolConfig[]
   announcements: Announcement[]
@@ -108,7 +102,6 @@ export function validateConfig(input: unknown): RemoteConfig {
   if (!isRecord(input)) fail(400, 'invalid_config', '配置必须是一个 JSON 对象')
   const maintenanceRaw = isRecord(input.maintenance) ? input.maintenance : {}
   const releaseRaw = isRecord(input.release) ? input.release : {}
-  const contentRaw = isRecord(input.content) ? input.content : {}
 
   if (!Array.isArray(input.tools)) fail(400, 'invalid_config', 'tools 必须是数组')
   if (!Array.isArray(input.announcements)) fail(400, 'invalid_config', 'announcements 必须是数组')
@@ -173,11 +166,6 @@ export function validateConfig(input: unknown): RemoteConfig {
     fail(400, 'invalid_config', 'features key 重复')
   }
 
-  const rollout = Number(contentRaw.rollout)
-  if (!Number.isFinite(rollout) || rollout < 0 || rollout > 100) {
-    fail(400, 'invalid_config', 'content.rollout 必须是 0–100 的数字')
-  }
-
   const latestVersionCode = Number(releaseRaw.latestVersionCode)
   if (!Number.isFinite(latestVersionCode) || latestVersionCode < 1) {
     fail(400, 'invalid_config', 'release.latestVersionCode 必须是正整数')
@@ -202,11 +190,6 @@ export function validateConfig(input: unknown): RemoteConfig {
       minSupportedVersion,
       forceUpdate: bool(releaseRaw.forceUpdate),
       updateNotes: str(releaseRaw.updateNotes),
-    },
-    content: {
-      version: str(contentRaw.version, '1'),
-      rollout: Math.round(rollout),
-      notes: str(contentRaw.notes),
     },
     tools,
     announcements,
@@ -280,21 +263,6 @@ export function diffConfig(
       label: '版本策略',
       detail: releaseChanges.map(([, label]) => label).join('、'),
       count: releaseChanges.length,
-    })
-  }
-
-  const contentChanges = (
-    ['version', 'rollout', 'notes'] as Array<keyof RemoteConfig['content']>
-  ).filter((field) => published.content[field] !== draft.content[field])
-  if (contentChanges.length > 0) {
-    changes.push({
-      key: 'content',
-      label: '内容清单',
-      detail:
-        draft.content.rollout !== published.content.rollout
-          ? `灰度比例 ${published.content.rollout}% → ${draft.content.rollout}%`
-          : '内容版本信息已调整',
-      count: contentChanges.length,
     })
   }
 
@@ -408,16 +376,17 @@ export interface EffectiveToolState {
   disabledReasonSource?: 'device' | 'global'
 }
 
-function bucketOf(sn: string): number {
-  if (!sn) return 100
-  const hash = createHash('sha1').update(sn).digest()
-  return (hash.readUInt32BE(0) % 100) + 1
+/** 下发给客户端的内容版本信息（1.1 起不再灰度）。 */
+export interface EffectiveContent {
+  version: number
+  notes: string
 }
 
 export function effectiveConfig(
   config: RemoteConfig,
   context: ClientContext,
   overrides?: Map<string, ToolOverrideState>,
+  contentState: EffectiveContent = { version: 0, notes: '' },
 ) {
   const channel = CHANNEL_IDS.has(context.channel) ? context.channel : 'stable'
   const version = context.version || '0.0.0'
@@ -480,9 +449,6 @@ export function effectiveConfig(
     (!config.maintenance.startAt || Date.parse(config.maintenance.startAt) <= now) &&
     (!config.maintenance.endAt || Date.parse(config.maintenance.endAt) >= now)
 
-  const bucket = bucketOf(context.sn)
-  const contentAvailable = config.content.rollout >= 100 || bucket <= config.content.rollout
-
   return {
     version: 1,
     channel,
@@ -501,12 +467,7 @@ export function effectiveConfig(
         compareVersions(version, config.release.minSupportedVersion) < 0 &&
         config.release.forceUpdate,
     },
-    content: {
-      version: config.content.version,
-      notes: config.content.notes,
-      available: contentAvailable,
-      bucket,
-    },
+    content: contentState,
     tools,
     announcements,
     features: Object.fromEntries(config.features.map((feature) => [feature.key, feature.enabled])),
@@ -536,7 +497,7 @@ export function parseStoredConfig(json: string): RemoteConfig {
         forceUpdate: false,
         updateNotes: '',
       },
-      content: { version: '1', rollout: 100, notes: '' },
+      content: { version: '1', notes: '' },
       // 兜底配置与正常配置使用同一份默认工具条目
       tools: TOOLS.map((tool) => defaultToolConfig(tool.id)),
       announcements: [],

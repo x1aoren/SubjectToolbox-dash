@@ -251,6 +251,21 @@ export interface ReleaseNote {
 /** 与 STB `core/model/Changelog.kt` 一致的发布记录（新 → 旧）。 */
 export const RELEASES: ReleaseNote[] = [
   {
+    versionName: '1.1.1',
+    versionCode: 3,
+    date: '2026-11-22',
+    headline: '内容支持云端更新，交互示意图可由后台直接推送到平板',
+    changes: [
+      { kind: 'NEW', text: '内容热更新：古诗词、英语语法、公式、化学方程式这些 JSON 内容改好就能从后台下发，不用再为改一个错别字发一次版。' },
+      { kind: 'NEW', text: '交互示意图支持后台推送：新做好一张 HTML 交互图，在后台选好归到「生物 / 地理 · 交互示意图」下发布，平板联网后会出现在列表里。' },
+      { kind: 'NEW', text: '设置 → 关于 显示当前内容版本；云端有更新时标注「待更新」，「立即同步」会连同内容一起拉取。' },
+      { kind: 'IMPROVE', text: '内容读取改为「覆盖层优先、安装包兜底」：云端更新只写变化的文件，回滚是删掉覆盖层。' },
+      { kind: 'IMPROVE', text: '两份词库（约 110 MB）不占用内容更新通道，仍跟随应用版本更新。' },
+      { kind: 'IMPROVE', text: '释义检索只匹配义项主干，例句里出现该词不再算命中；释义反查改用二元组索引，结果单独成组。' },
+      { kind: 'FIX', text: '函数编辑器：设过定义域后拖动图像，曲线会跑到绘图区外、盖到编辑面板上。现在只在重叠段采样并裁剪绘图区。' },
+    ],
+  },
+  {
     versionName: '1.1.0',
     versionCode: 2,
     date: '2026-11-14',

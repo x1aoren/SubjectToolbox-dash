@@ -1,7 +1,7 @@
 {
   "name": "subjecttoolbox-console",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "学科工具箱 SubjectToolbox · 遥测、云端控制与意见反馈控制台",
   "scripts": {

@@ -15,6 +15,7 @@ import { ControlToolsPage } from './pages/control-tools'
 import { ControlAnnouncementsPage } from './pages/control-announcements'
 import { ControlReleasePage } from './pages/control-release'
 import { ControlHistoryPage } from './pages/control-history'
+import { ContentPage } from './pages/content'
 import { TeamPage } from './pages/team'
 import { RolesPage } from './pages/roles'
 import { AuditPage } from './pages/audit'
@@ -145,6 +146,14 @@ export function App(): React.JSX.Element {
                       }
                     />
                   </Route>
+                  <Route
+                    path="content"
+                    element={
+                      <RequirePermission permission="config.view">
+                        <ContentPage />
+                      </RequirePermission>
+                    }
+                  />
                   <Route
                     path="feedback"
                     element={

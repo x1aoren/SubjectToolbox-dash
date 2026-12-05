@@ -16,12 +16,8 @@ import {
 import { useApi } from '../lib/useApi'
 import { useAuth } from '../lib/app-context'
 import { useDraftConfig } from '../lib/use-draft'
-import {
-  formatDateTime,
-  formatPercent,
-  relativeTime,
-} from '../lib/format'
-import type { ConfigPreview, ToolSyncResponse } from '../lib/types'
+import { formatDateTime, relativeTime } from '../lib/format'
+import type { ConfigPreview, ContentVersionsResponse, ToolSyncResponse } from '../lib/types'
 import { PublishDialog } from '../components/publish-dialog'
 import {
   Badge,
@@ -74,6 +70,8 @@ function SectionRow({
 export function ControlOverviewPage(): React.JSX.Element {
   const { can } = useAuth()
   const { payload, loading, reload } = useDraftConfig()
+  const contentApi = useApi<ContentVersionsResponse>('/api/content/versions')
+  const cloudContentVersion = contentApi.data?.active.version ?? 0
   const [publishOpen, setPublishOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
@@ -213,9 +211,13 @@ export function ControlOverviewPage(): React.JSX.Element {
               <SectionRow
                 icon={Layers}
                 title="内容清单"
-                description={`内容版本 ${draft.content.version} · ${draft.content.notes || '未填写说明'}`}
-                meta={`灰度 ${formatPercent(draft.content.rollout / 100, 0)}`}
-                to="/control/release"
+                description={
+                  cloudContentVersion
+                    ? `当前生效内容 v${cloudContentVersion} · 古诗词、公式与交互示意图`
+                    : '还没有发布过内容版本'
+                }
+                meta="内容更新"
+                to="/content"
                 accent="var(--warn)"
               />
               <SectionRow
@@ -322,10 +324,9 @@ export function ControlOverviewPage(): React.JSX.Element {
                     <span className="num text-ink">{preview.data.config.announcements.length} 条</span>
                   </div>
                   <div className="flex items-center justify-between rounded-lg bg-surface-2 px-3 py-2 text-[11.5px]">
-                    <span className="text-muted">内容灰度（设备桶）</span>
+                    <span className="text-muted">内容版本</span>
                     <span className="num text-ink">
-                      {preview.data.config.content.available ? '已命中' : '未命中'} · bucket{' '}
-                      {preview.data.config.content.bucket}
+                      v{preview.data.config.content.version || '—'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between rounded-lg bg-surface-2 px-3 py-2 text-[11.5px]">

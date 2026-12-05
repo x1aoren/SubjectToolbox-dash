@@ -210,6 +210,54 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+/* ---- 内容版本（1.1 起：可发布 JSON/HTML，不再灰度） ---- */
+
+CREATE TABLE IF NOT EXISTS content_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  version INTEGER NOT NULL UNIQUE,
+  notes TEXT NOT NULL DEFAULT '',
+  min_app_version_code INTEGER NOT NULL DEFAULT 0,
+  removed_paths TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT,
+  created_by_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS content_files (
+  version_id INTEGER NOT NULL REFERENCES content_versions(id) ON DELETE CASCADE,
+  path TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'json',
+  PRIMARY KEY (version_id, path)
+);
+
+CREATE TABLE IF NOT EXISTS content_diagrams (
+  version_id INTEGER NOT NULL REFERENCES content_versions(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  parent_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL DEFAULT '',
+  glyph TEXT NOT NULL DEFAULT '图',
+  tag TEXT NOT NULL DEFAULT '',
+  path TEXT NOT NULL,
+  keywords TEXT NOT NULL DEFAULT '[]',
+  managed_id TEXT NOT NULL DEFAULT '',
+  /* html = 可交互页面；image = 静态图片（png/jpg/webp/svg），客户端套一层看图壳 */
+  kind TEXT NOT NULL DEFAULT 'html',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (version_id, id)
+);
+
+/* 内容版本的更新日志：客户端「设置 → 关于 → 内容更新日志」直接读这里 */
+CREATE TABLE IF NOT EXISTS content_change_items (
+  version_id INTEGER NOT NULL REFERENCES content_versions(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'NEW',
+  text TEXT NOT NULL,
+  PRIMARY KEY (version_id, position)
+);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   actor_id TEXT,

@@ -17,6 +17,7 @@ const routes = [
   ['control-announcements', '/control/announcements'],
   ['control-release', '/control/release'],
   ['control-history', '/control/history'],
+  ['content', '/content'],
   ['team', '/team'],
   ['roles', '/team/roles'],
   ['audit', '/team/audit'],

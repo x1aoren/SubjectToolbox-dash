@@ -17,6 +17,8 @@ import { auditRoutes, userRoutes } from './routes/users.js'
 import { systemRoutes } from './routes/system.js'
 import { toolSyncRoutes } from './routes/tool-sync.js'
 import { clientRoutes } from './routes/client.js'
+import { contentRoutes } from './routes/content.js'
+import { ensureContentBaseline } from './content-domain.js'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.HOST ?? '127.0.0.1'
@@ -44,7 +46,8 @@ async function main(): Promise<void> {
   const app = Fastify({
     logger: false,
     trustProxy: true,
-    bodyLimit: 2 * 1024 * 1024,
+    // 内容发布走 base64 内联上传（不引 multipart），单次最多十几个文件，12 MB 足够
+    bodyLimit: 12 * 1024 * 1024,
   })
 
   await app.register(cookie)
@@ -115,6 +118,10 @@ async function main(): Promise<void> {
   await app.register(systemRoutes)
   await app.register(toolSyncRoutes)
   await app.register(clientRoutes)
+  await app.register(contentRoutes)
+
+  // 内容基线（APK 内置版本）必须存在，否则第一版内容发布时无法推算版本号
+  ensureContentBaseline()
 
   if (existsSync(WEB_DIST)) {
     await app.register(staticPlugin, { root: WEB_DIST, prefix: '/' })

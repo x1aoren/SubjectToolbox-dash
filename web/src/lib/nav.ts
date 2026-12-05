@@ -1,5 +1,6 @@
 import {
   Activity,
+  CloudUpload,
   CodeXml,
   Database,
   GitCommitHorizontal,
@@ -107,11 +108,18 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '首页公告与维护通知',
       },
       {
+        to: '/content',
+        label: '内容更新',
+        icon: CloudUpload,
+        permission: 'config.view',
+        description: '古诗词、公式与交互示意图的云端下发',
+      },
+      {
         to: '/control/release',
-        label: '版本与内容',
+        label: '版本策略',
         icon: Rocket,
         permission: 'config.view',
-        description: '最低版本、更新说明与内容灰度',
+        description: '最低版本、强制更新与更新说明',
       },
       {
         to: '/control/history',
@@ -196,7 +204,8 @@ export const PAGE_META: Record<string, { group: string; title: string; descripti
   '/control': { group: '云端控制', title: '配置概览', description: '草稿、线上修订与下发内容' },
   '/control/tools': { group: '云端控制', title: '工具开关', description: '逐工具控制可见性与最低版本' },
   '/control/announcements': { group: '云端控制', title: '公告', description: '首页横幅与维护通知的排期' },
-  '/control/release': { group: '云端控制', title: '版本与内容', description: '版本策略、强制更新与内容灰度' },
+  '/control/release': { group: '云端控制', title: '版本策略', description: '版本策略、强制更新与更新说明' },
+  '/content': { group: '云端控制', title: '内容更新', description: '内容版本、文件下发与交互示意图推送' },
   '/control/history': { group: '云端控制', title: '发布记录', description: '云端配置的修订历史' },
   '/feedback': { group: '意见反馈', title: '反馈收件箱', description: '用户的建议、问题与内容纠错' },
   '/team': { group: '团队与权限', title: '成员', description: '控制台账号与角色管理' },
