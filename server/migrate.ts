@@ -10,10 +10,13 @@
  */
 import { db } from './db.js'
 import { validateConfig } from './config-domain.js'
+import { normalizePermissions } from './permissions.js'
 
 export interface MigrationResult {
   addedReasonColumn: boolean
   addedDiagramKind: boolean
+  droppedSchoolColumn: boolean
+  migratedOperatorUsers: number
   revisionsNormalized: number
   draftNormalized: boolean
   skipped: number
@@ -37,6 +40,8 @@ export function runMigrations(): MigrationResult {
   const result: MigrationResult = {
     addedReasonColumn: false,
     addedDiagramKind: false,
+    droppedSchoolColumn: false,
+    migratedOperatorUsers: 0,
     revisionsNormalized: 0,
     draftNormalized: false,
     skipped: 0,
@@ -69,6 +74,69 @@ export function runMigrations(): MigrationResult {
     }
   } catch (error) {
     console.error('[migrate] 补 content_diagrams.kind 列失败', error)
+  }
+
+  // 1c) 移除 devices.school：后台只服务本校，不再区分学校
+  try {
+    if (tableColumns('devices').includes('school')) {
+      database.exec('ALTER TABLE devices DROP COLUMN school')
+      result.droppedSchoolColumn = true
+    }
+  } catch (error) {
+    // 旧版 SQLite 不支持 DROP COLUMN 时保留物理列即可，代码已不再读写它
+    console.error('[migrate] 移除 devices.school 列失败（保留列，不影响使用）', error)
+  }
+
+  // 1d) 移除内置「运营专员」角色：把存量 operator 账号迁移到等价的自定义角色
+  try {
+    const operatorCount = (
+      database.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'operator'").get() as {
+        n: number
+      }
+    ).n
+    if (Number(operatorCount) > 0) {
+      const legacyPermissions = normalizePermissions([
+        'dashboard.view',
+        'telemetry.view',
+        'telemetry.manage',
+        'device.control',
+        'config.view',
+        'config.edit',
+        'content.view',
+        'feedback.view',
+        'feedback.reply',
+        'feedback.manage',
+        'users.view',
+      ])
+      let role = database
+        .prepare("SELECT id FROM roles WHERE name = '内容运营'")
+        .get() as { id: string } | undefined
+      if (!role) {
+        const id = `role_${Math.random().toString(16).slice(2, 10)}`
+        const at = new Date().toISOString()
+        database
+          .prepare(
+            `INSERT INTO roles(id, name, description, tone, permissions, builtin, created_at, updated_at)
+             VALUES(?,?,?,?,?,0,?,?)`,
+          )
+          .run(
+            id,
+            '内容运营',
+            '处理反馈与配置草稿的内容运营角色（由已移除的内置「运营专员」迁移而来）',
+            'green',
+            JSON.stringify(legacyPermissions),
+            at,
+            at,
+          )
+        role = { id }
+      }
+      const changed = database
+        .prepare("UPDATE users SET role = ? WHERE role = 'operator'")
+        .run(role.id).changes
+      result.migratedOperatorUsers = Number(changed ?? 0)
+    }
+  } catch (error) {
+    console.error('[migrate] 迁移运营专员账号失败', error)
   }
 
   // 2) 归一化已发布修订

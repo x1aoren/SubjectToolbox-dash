@@ -149,7 +149,7 @@ export function App(): React.JSX.Element {
                   <Route
                     path="content"
                     element={
-                      <RequirePermission permission="config.view">
+                      <RequirePermission permission="content.view">
                         <ContentPage />
                       </RequirePermission>
                     }
@@ -192,7 +192,7 @@ export function App(): React.JSX.Element {
                   <Route
                     path="data"
                     element={
-                      <RequirePermission permission="settings.manage">
+                      <RequirePermission permission="system.purge">
                         <DataPage />
                       </RequirePermission>
                     }

@@ -237,12 +237,12 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
 
 
   app.get('/api/system/data-summary', async (request) => {
-    requirePermission(request, 'settings.manage')
+    requirePermission(request, 'system.purge')
     return dataSummary()
   })
 
   app.post('/api/system/purge', async (request) => {
-    const user = requirePermission(request, 'settings.manage')
+    const user = requirePermission(request, 'system.purge')
     const body = (request.body ?? {}) as { categories?: unknown; confirm?: string }
     if (body.confirm !== 'CLEAR') fail(400, 'confirm_required', '请输入 CLEAR 确认清除数据')
     if (!Array.isArray(body.categories)) fail(400, 'invalid_categories', 'categories 必须是数组')
@@ -335,7 +335,7 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/system/reset-demo', async (request) => {
     // 生产环境不允许重建演示数据（契约第 3 节）
     if (IS_PRODUCTION) fail(403, 'not_available', '生产环境不允许重建演示数据')
-    const user = requirePermission(request, 'keys.manage')
+    const user = requirePermission(request, 'system.reset_demo')
     const body = (request.body ?? {}) as { confirm?: string }
     if (body.confirm !== 'RESET') fail(400, 'confirm_required', '请输入 RESET 确认重置演示数据')
     const result = seedDatabase({ reset: true })

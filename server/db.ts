@@ -32,6 +32,35 @@ CREATE TABLE IF NOT EXISTS users (
   must_change_password INTEGER NOT NULL DEFAULT 0
 );
 
+/* ---- 自定义角色与账号单独授权（内置角色写在 permissions.ts） ---- */
+
+CREATE TABLE IF NOT EXISTS roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
+  tone TEXT NOT NULL DEFAULT 'gray',
+  permissions TEXT NOT NULL DEFAULT '[]',
+  builtin INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_permissions (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  permission TEXT NOT NULL,
+  granted_by TEXT,
+  granted_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, permission)
+);
+CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions(user_id);
+
+/* 通知中心的已读进度（按账号保存，不依赖浏览器） */
+CREATE TABLE IF NOT EXISTS notification_reads (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  activity_seen_at TEXT NOT NULL DEFAULT '',
+  feedback_seen_at TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -62,7 +91,6 @@ CREATE TABLE IF NOT EXISTS devices (
   app_version TEXT NOT NULL DEFAULT '',
   version_code INTEGER NOT NULL DEFAULT 0,
   channel TEXT NOT NULL DEFAULT 'stable',
-  school TEXT NOT NULL DEFAULT '',
   grade TEXT NOT NULL DEFAULT '',
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,

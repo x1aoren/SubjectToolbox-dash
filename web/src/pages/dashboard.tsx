@@ -141,7 +141,7 @@ function FeedbackRow({
         <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-faint">
           <span>{item.deviceModel || '未知设备'}</span>
           <span>·</span>
-          <span>{item.grade || item.school || '未填写'}</span>
+          <span>{item.grade || '未填写'}</span>
           <span>·</span>
           <span>v{item.appVersion}</span>
         </div>

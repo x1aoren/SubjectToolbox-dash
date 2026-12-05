@@ -32,12 +32,16 @@ async function main(): Promise<void> {
   const migration = runMigrations()
   if (
     migration.addedReasonColumn ||
+    migration.droppedSchoolColumn ||
+    migration.migratedOperatorUsers > 0 ||
     migration.revisionsNormalized > 0 ||
     migration.draftNormalized ||
     migration.skipped > 0
   ) {
     console.log(
       `[migrate] 补列 ${migration.addedReasonColumn ? 'device_tool_overrides.reason' : '无'} · ` +
+        `移除学校字段 ${migration.droppedSchoolColumn ? '是' : '否'} · ` +
+        `迁移运营专员 ${migration.migratedOperatorUsers} 个 · ` +
         `修订归一化 ${migration.revisionsNormalized} 条 · 草稿归一化 ${migration.draftNormalized ? '是' : '否'} · ` +
         `损坏跳过 ${migration.skipped} 条`,
     )

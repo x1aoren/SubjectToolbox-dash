@@ -317,14 +317,6 @@ export const CHANNELS = [
   { id: 'beta', name: '内测版', description: '教研组与开发机先行验证' },
 ] as const
 
-export const SCHOOLS = [
-  '市第二中学',
-  '实验中学',
-  '育才中学',
-  '第一中学',
-  '外国语学校',
-]
-
 export const GRADES = ['高一', '高二', '高三']
 
 /** 常见校园平板，型号与 STB 现场设备一致 */

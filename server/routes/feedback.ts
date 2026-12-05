@@ -12,6 +12,13 @@ const STATUSES = ['pending', 'in_progress', 'resolved', 'closed'] as const
 const TYPES = ['bug', 'feature', 'content', 'other'] as const
 const PRIORITIES = ['low', 'normal', 'high', 'urgent'] as const
 
+const TYPE_LABEL: Record<string, string> = {
+  bug: '问题反馈',
+  feature: '功能建议',
+  content: '内容纠错',
+  other: '其他',
+}
+
 export const STATUS_LABEL: Record<string, string> = {
   pending: '待处理',
   in_progress: '处理中',
@@ -62,7 +69,6 @@ interface FeedbackRow {
   last_reply_at: string | null
   closed_at: string | null
   device_model: string | null
-  device_school: string | null
   device_grade: string | null
   assignee_name: string | null
   message_count: number
@@ -102,7 +108,6 @@ function feedbackJson(row: FeedbackRow) {
       ? {
           sn: row.sn,
           model: row.device_model ?? '',
-          school: row.device_school ?? '',
           grade: row.device_grade ?? '',
         }
       : null,
@@ -111,7 +116,7 @@ function feedbackJson(row: FeedbackRow) {
 }
 
 const LIST_SELECT = `
-  SELECT f.*, d.model AS device_model, d.school AS device_school, d.grade AS device_grade,
+  SELECT f.*, d.model AS device_model, d.grade AS device_grade,
          u.display_name AS assignee_name,
          (SELECT COUNT(*) FROM feedback_messages m WHERE m.feedback_id = f.id) AS message_count
   FROM feedback f
@@ -122,7 +127,7 @@ function detail(request: FastifyRequest, id: string) {
   const user = requirePermission(request, 'feedback.view')
   const row = db().prepare(`${LIST_SELECT} WHERE f.id = ?`).get(id) as unknown as FeedbackRow | undefined
   if (!row) fail(404, 'not_found', '反馈不存在')
-  const revealInternal = can(user.role, 'feedback.reply')
+  const revealInternal = can(user, 'feedback.reply')
   const messages = many(
     `SELECT m.*, u.avatar_color AS author_color FROM feedback_messages m
      LEFT JOIN users u ON u.id = m.author_id
@@ -326,6 +331,51 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
     return detail(request, id)
   })
 
+  app.delete('/api/feedback/:id/messages/:messageId', async (request) => {
+    const user = requirePermission(request, 'feedback.delete')
+    const id = String((request.params as Row).id)
+    const messageId = Number((request.params as Row).messageId)
+    if (!Number.isFinite(messageId)) fail(400, 'invalid_message', '留言编号不合法')
+    const feedbackRow = db().prepare('SELECT * FROM feedback WHERE id = ?').get(id) as
+      | FeedbackRow
+      | undefined
+    if (!feedbackRow) fail(404, 'not_found', '反馈不存在')
+    const message = one<{
+      id: number
+      author_type: string
+      author_name: string
+      body: string
+      internal: number
+    }>('SELECT id, author_type, author_name, body, internal FROM feedback_messages WHERE id = ? AND feedback_id = ?', messageId, id)
+    if (!message) fail(404, 'not_found', '留言不存在')
+    if (message.author_type === 'system') {
+      fail(400, 'system_message', '系统自动生成的流转记录不能删除')
+    }
+
+    const at = nowIso()
+    db().prepare('DELETE FROM feedback_messages WHERE id = ?').run(messageId)
+    // 删除后重算最近公开回复时间；那是一条已被删掉的回复时不能继续显示旧时间
+    const lastReply = one<{ at: string | null }>(
+      `SELECT MAX(created_at) AS at FROM feedback_messages
+       WHERE feedback_id = ? AND author_type = 'staff' AND internal = 0`,
+      id,
+    )
+    db()
+      .prepare('UPDATE feedback SET last_reply_at = ?, updated_at = ? WHERE id = ?')
+      .run(lastReply.at ?? null, at, id)
+
+    audit(
+      request,
+      user,
+      'feedback.message.delete',
+      'feedback',
+      id,
+      feedbackRow.title,
+      `删除了 ${message.author_name} 的留言：${clampText(message.body, 60)}`,
+    )
+    return detail(request, id)
+  })
+
   app.patch('/api/feedback/:id', async (request) => {
     const user = requirePermission(request, 'feedback.manage')
     const id = String((request.params as Row).id)
@@ -334,6 +384,7 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
       | undefined
     if (!row) fail(404, 'not_found', '反馈不存在')
     const body = (request.body ?? {}) as {
+      type?: string
       status?: string
       priority?: string
       assigneeId?: string | null
@@ -343,6 +394,15 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
     const updates: string[] = []
     const values: SqlValue[] = []
     const notes: string[] = []
+
+    if (body.type && body.type !== row.type) {
+      if (!(TYPES as readonly string[]).includes(body.type)) {
+        fail(400, 'invalid_type', '未知的反馈类型')
+      }
+      updates.push('type = ?')
+      values.push(body.type)
+      notes.push(`类型改为「${TYPE_LABEL[body.type]}」`)
+    }
 
     let nextStatus = row.status
     if (body.status && body.status !== row.status) {

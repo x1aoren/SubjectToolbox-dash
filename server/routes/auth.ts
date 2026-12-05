@@ -20,9 +20,53 @@ import {
 import { db, getSetting, getSettings, nowIso } from '../db.js'
 import { IS_PRODUCTION } from '../env.js'
 import { audit, clampText, clientIp, fail } from '../http.js'
-import { isRoleId } from '../permissions.js'
 
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,23}$/
+
+interface ReadState {
+  activitySeenAt: string
+  feedbackSeenAt: string
+}
+
+/** 首次访问时以「当前时刻」作为已读基线，历史动态不算未读。 */
+function notificationReadState(userId: string): ReadState {
+  const row = db()
+    .prepare('SELECT activity_seen_at, feedback_seen_at FROM notification_reads WHERE user_id = ?')
+    .get(userId) as { activity_seen_at: string; feedback_seen_at: string } | undefined
+  if (row) {
+    return { activitySeenAt: row.activity_seen_at, feedbackSeenAt: row.feedback_seen_at }
+  }
+  const at = nowIso()
+  db()
+    .prepare(
+      `INSERT INTO notification_reads(user_id, activity_seen_at, feedback_seen_at) VALUES(?,?,?)
+       ON CONFLICT(user_id) DO NOTHING`,
+    )
+    .run(userId, at, at)
+  return { activitySeenAt: at, feedbackSeenAt: at }
+}
+
+function unreadCounts(
+  read: ReadState,
+  userId: string,
+): { activity: number; feedback: number; total: number } {
+  // 自己刚做的操作不必提醒自己；系统动作与其他人动作才算未读动态
+  const activity = Number(
+    (
+      db()
+        .prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE created_at > ? AND (actor_id IS NULL OR actor_id != ?)')
+        .get(read.activitySeenAt, userId) as { n: number }
+    ).n,
+  )
+  const feedback = Number(
+    (
+      db()
+        .prepare('SELECT COUNT(*) AS n FROM feedback WHERE created_at > ?')
+        .get(read.feedbackSeenAt) as { n: number }
+    ).n,
+  )
+  return { activity, feedback, total: activity + feedback }
+}
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/public/meta', async () => {
@@ -136,7 +180,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/notifications', async (request) => {
     const user = requireUser(request)
-    void user
+    const read = notificationReadState(user.id)
     const activity = db()
       .prepare(
         `SELECT id, actor_name, action, target_type, target_label, detail, created_at
@@ -156,11 +200,53 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const errors = (
       db().prepare('SELECT COUNT(*) AS n FROM errors WHERE resolved = 0').get() as { n: number }
     ).n
-    return { activity, badges: { pending, urgent, errors }, lastSeenAt: getSetting('last_publish_at') }
+    const unread = unreadCounts(read, user.id)
+    return {
+      activity: activity.map((row) => ({
+        id: Number(row.id),
+        actorName: row.actor_name as string,
+        action: row.action as string,
+        targetType: (row.target_type as string) ?? null,
+        targetLabel: (row.target_label as string) ?? null,
+        detail: (row.detail as string) ?? '',
+        createdAt: row.created_at as string,
+      })),
+      badges: { pending, urgent, errors },
+      unread,
+      readAt: read,
+      lastSeenAt: getSetting('last_publish_at'),
+    }
+  })
+
+  // 打开通知面板 / 进入反馈收件箱时由前端调用，红点立即消失（不必刷新页面）。
+  app.post('/api/notifications/read', async (request) => {
+    const user = requireUser(request)
+    const body = (request.body ?? {}) as { scope?: string }
+    const scope = body.scope === 'activity' || body.scope === 'feedback' ? body.scope : 'all'
+    const at = nowIso()
+    const read = notificationReadState(user.id)
+    const next = {
+      activity_seen_at: scope === 'feedback' ? read.activitySeenAt : at,
+      feedback_seen_at: scope === 'activity' ? read.feedbackSeenAt : at,
+    }
+    db()
+      .prepare(
+        `UPDATE notification_reads SET activity_seen_at = ?, feedback_seen_at = ? WHERE user_id = ?`,
+      )
+      .run(next.activity_seen_at, next.feedback_seen_at, user.id)
+    return {
+      ok: true,
+      unread: unreadCounts(
+        {
+          activitySeenAt: next.activity_seen_at,
+          feedbackSeenAt: next.feedback_seen_at,
+        },
+        user.id,
+      ),
+    }
   })
 
   // 个人侧不需要独立的登录接口，这里仅为表单校验提供用户名规则
   void USERNAME_PATTERN
   void generatePassword
-  void isRoleId
 }

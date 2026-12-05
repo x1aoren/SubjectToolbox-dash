@@ -1,6 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Copy, KeyRound, Pencil, Plus, Search, ShieldCheck, Trash2, UserPlus, Users } from 'lucide-react'
-import { del, patch, post } from '../lib/api'
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  UserPlus,
+  Users,
+} from 'lucide-react'
+import { del, patch, post, put } from '../lib/api'
 import { errorMessage, useAuth, useToast } from '../lib/app-context'
 import { useApi, useDebounced } from '../lib/useApi'
 import {
@@ -8,8 +20,9 @@ import {
   formatDateTime,
   formatNumber,
   relativeTime,
+  type Tone,
 } from '../lib/format'
-import type { RoleDefinition, TeamUser } from '../lib/types'
+import type { PermissionDefinition, RoleDefinition, TeamUser } from '../lib/types'
 import {
   Avatar,
   Badge,
@@ -42,6 +55,7 @@ export function TeamPage(): React.JSX.Element {
   const [editTarget, setEditTarget] = useState<TeamUser | null>(null)
   const [resetTarget, setResetTarget] = useState<TeamUser | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<TeamUser | null>(null)
+  const [grantTarget, setGrantTarget] = useState<TeamUser | null>(null)
   const [credentials, setCredentials] = useState<{ username: string; password: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -49,8 +63,20 @@ export function TeamPage(): React.JSX.Element {
     `/api/users?q=${encodeURIComponent(debouncedQ)}&role=${role}&status=${status}`,
   )
   const canManage = can('users.manage')
+  const canGrant = can('grants.manage')
   const isOwner = currentUser?.role === 'owner'
   const roles = data?.roles ?? []
+  const customTone: Record<string, Tone> = {
+    brand: 'brand',
+    blue: 'blue',
+    violet: 'violet',
+    green: 'green',
+    gray: 'neutral',
+  }
+  const toneOf = (roleId: string): Tone => {
+    const role = roles.find((item) => item.id === roleId)
+    return ROLE_TONE[roleId] ?? (role ? customTone[role.tone] ?? 'neutral' : 'neutral')
+  }
 
   const stats = useMemo(() => {
     const items = data?.items ?? []
@@ -152,7 +178,17 @@ export function TeamPage(): React.JSX.Element {
                         </div>
                       </td>
                       <td>
-                        <Badge tone={ROLE_TONE[member.role] ?? 'neutral'}>{member.roleName}</Badge>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Badge tone={toneOf(member.role)}>{member.roleName}</Badge>
+                          {member.extraPermissions.length > 0 ? (
+                            <span
+                              className="rounded-full bg-brand-soft px-1.5 py-0.5 text-[9px] text-brand"
+                              title={member.extraPermissions.join('、')}
+                            >
+                              +{member.extraPermissions.length} 项授权
+                            </span>
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                         <Badge tone={member.status === 'active' ? 'green' : 'neutral'} dot>
@@ -179,6 +215,16 @@ export function TeamPage(): React.JSX.Element {
                               >
                                 编辑
                               </Button>
+                              {canGrant && member.role !== 'owner' ? (
+                                <Button
+                                  variant="ghost"
+                                  size="xs"
+                                  icon={<SlidersHorizontal size={11} />}
+                                  onClick={() => setGrantTarget(member)}
+                                >
+                                  权限
+                                </Button>
+                              ) : null}
                               <Button
                                 variant="ghost"
                                 size="xs"
@@ -258,6 +304,14 @@ export function TeamPage(): React.JSX.Element {
           reload()
         }}
       />
+      <PermissionModal
+        target={grantTarget}
+        onClose={() => setGrantTarget(null)}
+        onSaved={() => {
+          setGrantTarget(null)
+          reload()
+        }}
+      />
       <ResetPasswordModal
         target={resetTarget}
         onClose={() => setResetTarget(null)}
@@ -334,16 +388,17 @@ function CreateUserModal({
   onCreated: (username: string, password: string) => void
 }): React.JSX.Element {
   const { toast } = useToast()
-  const [form, setForm] = useState({ username: '', displayName: '', email: '', role: 'operator', password: '' })
+  const defaultRole = roles.find((item) => item.id === 'viewer')?.id ?? roles[0]?.id ?? 'viewer'
+  const [form, setForm] = useState({ username: '', displayName: '', email: '', role: defaultRole, password: '' })
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
-      setForm({ username: '', displayName: '', email: '', role: 'operator', password: '' })
+      setForm({ username: '', displayName: '', email: '', role: defaultRole, password: '' })
       setError(null)
     }
-  }, [open])
+  }, [open, defaultRole])
 
   const submit = async (): Promise<void> => {
     setCreating(true)
@@ -700,6 +755,147 @@ function CredentialsModal({
       <p className="mt-3 text-[10.5px] leading-5 text-faint">
         首次登录后建议让成员在「设置 → 安全」中修改密码；管理员也可以在成员列表里重置。
       </p>
+    </Modal>
+  )
+}
+
+interface RolesCatalogResponse {
+  roles: RoleDefinition[]
+  permissions: PermissionDefinition[]
+}
+
+/** 在角色之外给某个账号单独授予 / 收回权限。 */
+function PermissionModal({
+  target,
+  onClose,
+  onSaved,
+}: {
+  target: TeamUser | null
+  onClose: () => void
+  onSaved: () => void
+}): React.JSX.Element {
+  const { toast } = useToast()
+  const { data } = useApi<RolesCatalogResponse>(target ? '/api/roles' : null)
+  const [selected, setSelected] = useState<string[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (target) {
+      setSelected(target.extraPermissions)
+      setError(null)
+    }
+  }, [target])
+
+  const currentRole = data?.roles.find((role) => role.id === target?.role)
+  const rolePermissions = currentRole?.permissions ?? []
+  const customTone: Record<string, Tone> = {
+    brand: 'brand',
+    blue: 'blue',
+    violet: 'violet',
+    green: 'green',
+    gray: 'neutral',
+  }
+  const badgeTone = target
+    ? ROLE_TONE[target.role] ?? (currentRole ? customTone[currentRole.tone] ?? 'neutral' : 'neutral')
+    : 'neutral'
+  const groups = Array.from(new Set((data?.permissions ?? []).map((permission) => permission.group)))
+
+  const toggle = (key: string): void => {
+    if (rolePermissions.includes(key)) return
+    setSelected((previous) =>
+      previous.includes(key) ? previous.filter((item) => item !== key) : [...previous, key],
+    )
+  }
+
+  const submit = async (): Promise<void> => {
+    if (!target) return
+    setSaving(true)
+    setError(null)
+    try {
+      await put(`/api/users/${target.id}/permissions`, { permissions: selected })
+      toast('权限已更新，该账号需要重新登录', 'success')
+      onSaved()
+    } catch (failure) {
+      setError(errorMessage(failure))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={Boolean(target)}
+      onClose={onClose}
+      size="lg"
+      title={target ? `单独授权 · ${target.displayName}` : '单独授权'}
+      description="在角色权限之外追加权限；取消勾选会收回此前单独授予的权限。保存后该账号的所有会话会失效。"
+      footer={
+        <>
+          <Button variant="ghost" size="sm" onClick={onClose} disabled={saving}>
+            取消
+          </Button>
+          <Button size="sm" loading={saving} onClick={() => void submit()}>
+            保存授权
+          </Button>
+        </>
+      }
+    >
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2 text-[11px] text-muted">
+        <Badge tone={badgeTone}>{target?.roleName}</Badge>
+        <span>角色自带 {rolePermissions.length} 项权限</span>
+        <span className="text-faint">·</span>
+        <span>单独授予 {selected.length} 项</span>
+      </div>
+      <div className="max-h-[360px] space-y-3 overflow-y-auto rounded-xl border border-line p-3">
+        {groups.map((group) => (
+          <div key={group}>
+            <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-faint">{group}</div>
+            <div className="grid gap-1 sm:grid-cols-2">
+              {(data?.permissions ?? [])
+                .filter((permission) => permission.group === group)
+                .map((permission) => {
+                  const fromRole = rolePermissions.includes(permission.key)
+                  const checked = fromRole || selected.includes(permission.key)
+                  return (
+                    <label
+                      key={permission.key}
+                      className={cn(
+                        'flex items-start gap-2 rounded-lg border px-2.5 py-2 transition',
+                        fromRole
+                          ? 'cursor-default border-line bg-surface-2/70'
+                          : 'cursor-pointer border-line hover:bg-surface-2',
+                        !fromRole && checked && 'border-brand/30 bg-brand-soft/50',
+                      )}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={fromRole}
+                        onChange={() => toggle(permission.key)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[11.5px] text-ink">
+                          {permission.name}
+                          {fromRole ? (
+                            <span className="ml-1 rounded bg-surface-3 px-1 text-[9px] text-muted">角色自带</span>
+                          ) : null}
+                        </span>
+                        <span className="block text-[10px] leading-4 text-faint">{permission.description}</span>
+                      </span>
+                    </label>
+                  )
+                })}
+            </div>
+          </div>
+        ))}
+      </div>
+      {error ? (
+        <div className="mt-3 rounded-lg border border-danger/25 bg-danger-soft px-3 py-2 text-[12px] text-danger">
+          {error}
+        </div>
+      ) : null}
     </Modal>
   )
 }

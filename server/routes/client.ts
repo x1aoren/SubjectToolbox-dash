@@ -219,8 +219,8 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     db()
       .prepare(
         `INSERT INTO devices(sn, model, manufacturer, os_version, sdk_int, app_version,
-           version_code, channel, school, grade, first_seen_at, last_seen_at)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+           version_code, channel, grade, first_seen_at, last_seen_at)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(sn) DO UPDATE SET
            model = excluded.model,
            manufacturer = excluded.manufacturer,
@@ -229,7 +229,6 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
            app_version = excluded.app_version,
            version_code = excluded.version_code,
            channel = excluded.channel,
-           school = CASE WHEN excluded.school != '' THEN excluded.school ELSE devices.school END,
            grade = CASE WHEN excluded.grade != '' THEN excluded.grade ELSE devices.grade END,
            last_seen_at = excluded.last_seen_at`,
       )
@@ -242,7 +241,6 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
         version,
         Number.isFinite(Number(body.versionCode)) ? Math.floor(Number(body.versionCode)) : 0,
         channel,
-        clampText(body.school, 60),
         clampText(body.grade, 20),
         at,
         at,

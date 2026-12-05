@@ -304,7 +304,7 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.put('/api/devices/:sn/overrides', async (request) => {
-    const user = requirePermission(request, 'config.edit')
+    const user = requirePermission(request, 'device.control')
     const sn = String((request.params as Row).sn ?? '')
     const device = db().prepare('SELECT model FROM devices WHERE sn = ?').get(sn) as
       | { model: string }
@@ -347,7 +347,7 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.delete('/api/devices/:sn/overrides', async (request) => {
-    const user = requirePermission(request, 'config.edit')
+    const user = requirePermission(request, 'device.control')
     const sn = String((request.params as Row).sn ?? '')
     const device = db().prepare('SELECT model FROM devices WHERE sn = ?').get(sn) as
       | { model: string }

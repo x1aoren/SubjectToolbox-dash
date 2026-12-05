@@ -49,7 +49,6 @@ function deviceJson(row: Row) {
     appVersion: (row.app_version as string) ?? '',
     versionCode: num(row.version_code),
     channel: (row.channel as string) ?? '',
-    school: (row.school as string) ?? '',
     grade: (row.grade as string) ?? '',
     firstSeenAt: row.first_seen_at as string,
     lastSeenAt,
@@ -75,7 +74,6 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const version = queryString(request, 'version')
     const channel = queryString(request, 'channel')
     const grade = queryString(request, 'grade')
-    const school = queryString(request, 'school')
     const activity = queryString(request, 'activity')
     const sort = queryString(request, 'sort') || 'lastSeen'
     const direction = queryString(request, 'direction') === 'asc' ? 'ASC' : 'DESC'
@@ -83,9 +81,9 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const conditions: string[] = []
     const params: SqlValue[] = []
     if (q) {
-      conditions.push('(d.sn LIKE ? OR d.model LIKE ? OR d.school LIKE ? OR d.manufacturer LIKE ?)')
+      conditions.push('(d.sn LIKE ? OR d.model LIKE ? OR d.manufacturer LIKE ?)')
       const like = `%${q}%`
-      params.push(like, like, like, like)
+      params.push(like, like, like)
     }
     if (version) {
       conditions.push('d.app_version = ?')
@@ -98,10 +96,6 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     if (grade) {
       conditions.push('d.grade = ?')
       params.push(grade)
-    }
-    if (school) {
-      conditions.push('d.school = ?')
-      params.push(school)
     }
     const today = todayRange()
     if (activity === 'online') {
@@ -146,9 +140,6 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       grades: many<{ grade: string; n: number }>(
         'SELECT grade, COUNT(*) AS n FROM devices GROUP BY grade ORDER BY n DESC',
       ).map((row) => ({ grade: row.grade || '未填写', count: num(row.n) })),
-      schools: many<{ school: string; n: number }>(
-        'SELECT school, COUNT(*) AS n FROM devices GROUP BY school ORDER BY n DESC',
-      ).map((row) => ({ school: row.school || '未填写', count: num(row.n) })),
     }
 
     return { ...paged(rows.map(deviceJson), total, page), facets }
@@ -287,7 +278,7 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
 
     const rows = many(
-      `SELECT e.*, d.model, d.school, d.grade FROM events e
+      `SELECT e.*, d.model, d.grade FROM events e
        LEFT JOIN devices d ON d.sn = e.sn
        ${where} ORDER BY e.occurred_at DESC, e.id DESC LIMIT ? OFFSET ?`,
       ...params,
@@ -314,7 +305,6 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
           occurredAt: row.occurred_at as string,
           receivedAt: row.received_at as string,
           model: row.model as string | null,
-          school: row.school as string | null,
           grade: row.grade as string | null,
         })),
         total,
@@ -400,7 +390,7 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
 
     const occurrences = many(
       `SELECT e.id, e.sn, e.message, e.app_version, e.channel, e.occurred_at, e.resolved,
-              d.model, d.school, d.grade
+              d.model, d.grade
        FROM errors e LEFT JOIN devices d ON d.sn = e.sn
        WHERE e.signature = ? ORDER BY e.occurred_at DESC LIMIT 50`,
       signature,
@@ -413,7 +403,6 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       occurredAt: row.occurred_at as string,
       resolved: num(row.resolved) === 1,
       model: (row.model as string) ?? '',
-      school: (row.school as string) ?? '',
       grade: (row.grade as string) ?? '',
     }))
 
@@ -464,7 +453,7 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/export/devices.csv', async (request, reply) => {
     requirePermission(request, 'telemetry.export')
     const rows = many(
-      `SELECT sn, model, manufacturer, os_version, app_version, channel, school, grade,
+      `SELECT sn, model, manufacturer, os_version, app_version, channel, grade,
               first_seen_at, last_seen_at, total_sessions, total_opens FROM devices
        ORDER BY last_seen_at DESC`,
     )
@@ -476,7 +465,6 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
         { key: 'os_version', label: '系统' },
         { key: 'app_version', label: '应用版本' },
         { key: 'channel', label: '渠道' },
-        { key: 'school', label: '学校' },
         { key: 'grade', label: '年级' },
         { key: 'first_seen_at', label: '首次活跃(UTC)' },
         { key: 'last_seen_at', label: '最近活跃(UTC)' },

@@ -83,7 +83,7 @@ export function DevicesPage(): React.JSX.Element {
 
       <Card className="mb-3 p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <SearchInput value={q} onChange={setQ} placeholder="搜索 SN、型号或学校" className="w-full sm:w-[248px]" />
+          <SearchInput value={q} onChange={setQ} placeholder="搜索 SN 或型号" className="w-full sm:w-[248px]" />
           <Select value={version} onChange={(event) => setVersion(event.target.value)} className="w-[126px]">
             <option value="">全部版本</option>
             {(facets?.versions ?? []).map((item) => (
@@ -162,7 +162,7 @@ export function DevicesPage(): React.JSX.Element {
               <thead>
                 <tr>
                   <th>设备</th>
-                  <th>学校 / 年级</th>
+                  <th>年级</th>
                   <th>版本</th>
                   <th>渠道</th>
                   <th className="text-right">会话</th>
@@ -202,8 +202,7 @@ export function DevicesPage(): React.JSX.Element {
                             </div>
                           </td>
                           <td>
-                            <div className="text-[12px] text-ink">{device.school || '—'}</div>
-                            <div className="text-[10.5px] text-faint">{device.grade || '未填写'}</div>
+                            <div className="text-[12px] text-ink">{device.grade || '未填写'}</div>
                           </td>
                           <td>
                             <span className="num text-[12px] text-ink">{device.appVersion}</span>
@@ -256,7 +255,7 @@ export function DevicesPage(): React.JSX.Element {
       )}
 
       <div className="mt-3 text-[10.5px] text-faint">
-        设备 SN 由客户端从硬件序列号或系统安装标识生成，统一用作遥测、配置与反馈的主键；型号与学校仅用于排查问题。
+        设备 SN 由客户端从硬件序列号或系统安装标识生成，统一用作遥测、配置与反馈的主键；型号与年级仅用于排查问题。
       </div>
     </div>
   )

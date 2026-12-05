@@ -13,15 +13,15 @@
 | 模块 | 能力 |
 | --- | --- |
 | 概览 | 活跃设备 / 会话 / 工具调用 / 待处理反馈、趋势图、版本分布、工具排行、活跃时段热力图、崩溃 Top 5、最新反馈与审计动态 |
-| 遥测 · 设备 | 320 台平板的 SN、装机、在线状态、版本、学校年级、会话与调用次数；搜索与多维筛选；单机详情（活跃曲线、工具偏好、版本轨迹、事件、反馈、崩溃） |
+| 遥测 · 设备 | 320 台平板的 SN、装机、在线状态、版本、年级、会话与调用次数；搜索与多维筛选；单机详情（活跃曲线、工具偏好、版本轨迹、事件、反馈、崩溃） |
 | 遥测 · 工具 | 7 学科 11 个主工具的调用量、覆盖设备、占比、环比与关联崩溃；学科分布与卡片式排行（示意图子项与反馈入口不参与排行） |
 | 遥测 · 崩溃 | 按异常签名聚合、未解决/已处理流转、堆栈详情、影响设备与版本分布；一键标记处理 |
 | 遥测 · 事件流 | 原始事件分页、按事件名/工具/设备/时间筛选，props 预览；设备与工具下钻 |
 | 云端控制 | 工具开关（14 项受管控条目：11 个主工具 + 2 个示意图子项 + 意见反馈；逐项启停、最低版本、渠道、**停用原因**）、**单设备功能开关（含单设备停用原因）**、公告排期、版本策略、**内容更新（JSON / HTML 云端下发，含推送交互示意图）**、维护模式、功能开关；停用的工具在客户端仍显示（置灰并标注已停用），点击弹停用原因 |
 | 草稿与发布 | 草稿保存、差异摘要、客户端生效预览（含 JSON）、发布修订、历史回滚；每次发布写入审计日志 |
 | 工具清单同步 | 客户端握手时上报自己注册的全部条目（14 项受管控条目），后台展示同步覆盖率、标题差异与未登记工具；设备级开关按同一份工具 ID 生效 |
-| 意见反馈 | 收件箱、状态流转、优先级、负责人、标签、公开回复与内部备注、设备信息、客户端进度查询 |
-| 账号与权限 | 创建账号、5 种角色、15 项权限、启停、重置密码、删除；权限矩阵可视化；审计日志 |
+| 意见反馈 | 收件箱、反馈类型/状态/优先级、负责人、标签、公开回复与内部备注、删除指定留言（二次确认）、设备信息、客户端进度查询 |
+| 账号与权限 | 创建账号、内置角色与自定义角色、账号单独授权、启停、重置密码、删除；23 项权限矩阵可视化；审计日志 |
 | 系统设置 | 工作区信息、采集与反馈开关、匿名上报、留存策略、接入密钥轮换、演示数据重建（仅开发/演示模式） |
 | 生产模式 | `STB_ENV=production`（或 `NODE_ENV=production`）：不播种演示数据、不显示演示账号、不允许重建演示数据；首次启动创建管理员与客户端密钥并写入 `data/initial-admin.txt`、`data/initial-client-key.txt`。完整步骤见 [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) |
 | 数据管理 | 按类别清除遥测事件、崩溃、反馈、工具清单同步、设备档案与审计日志；二次确认、审计留痕、清除后 VACUUM 收缩数据库 |
@@ -97,7 +97,7 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 | --- | --- | --- | --- |
 | 超级管理员 | `admin` | `STB-admin-2026` | 全部权限，含密钥与演示数据重置 |
 | 管理员 | `chenwei` | `STB-admin-2026` | 可发布配置、管理成员，不能操作接入密钥 |
-| 运营专员 | `liuyan` | `STB-team-2026` | 处理反馈、编辑草稿，不能发布 |
+| 内容运营（自定义角色） | `liuyan` | `STB-team-2026` | 处理反馈、编辑草稿、查看内容，不能发布 |
 | 数据分析师 | `zhaolei` | `STB-team-2026` | 只读遥测/反馈，可导出 CSV |
 | 只读成员 | `wangjing` | `STB-team-2026` | 只能查看概览、遥测、配置与反馈 |
 
@@ -107,20 +107,28 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 
 权限点按「域.动作」命名，服务端每个写接口都会显式校验；前端只负责隐藏无权限的入口。
 
-| 角色 | 权限 |
-| --- | --- |
-| 超级管理员 `owner` | 全部 15 项 |
-| 管理员 `admin` | 概览、遥测（含导出）、配置查看/编辑/发布、反馈全部、成员管理、审计、系统设置 |
-| 运营专员 `operator` | 概览、遥测查看、配置查看/编辑、反馈查看/回复/管理、成员查看 |
-| 数据分析师 `analyst` | 概览、遥测查看/导出、配置查看、反馈查看、审计查看 |
-| 只读成员 `viewer` | 概览、遥测查看、配置查看、反馈查看 |
+角色分**内置角色**（写在代码里，不可修改/删除）和**自定义角色**（`roles` 表，可自由创建、改权限、删除）。
+账号的有效权限 = 角色权限 ∪ 该账号单独授予的额外权限；超级管理员恒为全部权限。
 
-权限点：`dashboard.view`、`telemetry.view`、`telemetry.export`、`telemetry.manage`、`config.view`、`config.edit`、`config.publish`、
-`feedback.view`、`feedback.reply`、`feedback.manage`、`users.view`、`users.manage`、`audit.view`、
-`settings.manage`、`keys.manage`。完整矩阵见「团队与权限 → 角色权限」。
+| 内置角色 | 权限 |
+| --- | --- |
+| 超级管理员 `owner` | 全部 23 项 |
+| 管理员 `admin` | 概览、遥测全部（含单设备开关与导出）、配置查看/编辑/发布、内容查看/发布、反馈全部、成员与角色管理、单独授权、审计、系统设置与数据清除 |
+| 数据分析师 `analyst` | 概览、遥测查看/导出、配置查看、内容查看、反馈查看、审计查看 |
+| 只读成员 `viewer` | 概览、遥测查看、配置查看、内容查看、反馈查看 |
+
+内置的「运营专员」已移除：存量 `operator` 账号会在启动迁移时转入等价的「内容运营」自定义角色。
+其余组合用「团队与权限 → 角色权限 → 新建角色」自行创建，也可以在「成员 → 权限」里给某个账号单独追加权限。
+
+权限点（23 项）：`dashboard.view`、`telemetry.view`、`telemetry.export`、`telemetry.manage`、`device.control`、
+`config.view`、`config.edit`、`config.publish`、`content.view`、`content.publish`、
+`feedback.view`、`feedback.reply`、`feedback.manage`、`feedback.delete`、`users.view`、`users.manage`、`roles.manage`、`grants.manage`、
+`audit.view`、`settings.manage`、`keys.manage`、`system.purge`、`system.reset_demo`。
+完整矩阵见「团队与权限 → 角色权限」。
 
 账号规则：用户名唯一且不可修改；初始密码只在创建时展示一次；停用账号会清理所有会话；
-只有超级管理员能授予/修改超级管理员、删除账号；系统始终保留至少一个可用超级管理员。
+只有超级管理员能授予/修改超级管理员、删除账号；非超级管理员只能分配「权限不超过自己」的角色或额外授权；
+删除自定义角色后，其成员自动回退为只读成员；系统始终保留至少一个可用超级管理员。
 
 ## 云端配置
 
@@ -233,24 +241,31 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 | GET | `/api/me`、`/api/catalog`、`/api/notifications` | 登录 |
 | GET | `/api/overview?range=7\|14\|30` | `dashboard.view` |
 | GET | `/api/devices`、`/api/devices/:sn`、`/api/events` | `telemetry.view` |
-| GET/PUT/DELETE | `/api/devices/:sn/overrides` | `config.view` / `config.edit`（PUT 可带 `reason` / `note`） |
+| GET/PUT/DELETE | `/api/devices/:sn/overrides` | `config.view` / `device.control`（PUT 可带 `reason` / `note`） |
 | GET | `/api/tools/sync`、`/api/tools/overrides/summary` | `config.view` |
 | GET | `/api/errors`、`/api/errors/detail?signature=` | `telemetry.view` |
 | POST | `/api/errors/resolve` | `telemetry.manage` |
 | GET | `/api/export/devices.csv`、`/api/export/events.csv` | `telemetry.export` |
 | GET | `/api/feedback`、`/api/feedback/stats`、`/api/feedback/:id` | `feedback.view` |
 | POST | `/api/feedback/:id/replies` | `feedback.reply` |
-| PATCH | `/api/feedback/:id` | `feedback.manage` |
+| DELETE | `/api/feedback/:id/messages/:messageId` | `feedback.delete`（二次确认后删除指定留言） |
+| PATCH | `/api/feedback/:id` | `feedback.manage`（可改类型、状态、优先级、负责人与标签） |
 | GET | `/api/config`、`/api/config/preview`、`/api/config/revisions` | `config.view` |
 | PUT | `/api/config/draft` | `config.edit` |
 | POST | `/api/config/publish`、`/api/config/rollback` | `config.publish` |
+| POST | `/api/notifications/read` | 登录（记录通知 / 反馈的已读进度，`scope`: `activity` / `feedback` / `all`） |
+| GET | `/api/content/versions`、`/api/content/versions/:version` | `content.view` |
+| POST | `/api/content/publish`、`/api/content/activate` | `content.publish` |
 | GET/POST/PATCH/DELETE | `/api/users`、`/api/users/:id`、`/api/users/:id/password` | `users.view` / `users.manage` |
-| GET | `/api/roles`、`/api/audit` | `users.view` / `audit.view` |
+| PUT | `/api/users/:id/permissions` | `grants.manage`（单独授予/收回账号权限） |
+| GET | `/api/roles` | `users.view` |
+| POST/PATCH/DELETE | `/api/roles`、`/api/roles/:id` | `roles.manage`（仅自定义角色，可改/删） |
+| GET | `/api/audit` | `audit.view` |
 | GET/PATCH | `/api/settings` | `settings.manage` |
-| GET | `/api/system/data-summary` | `settings.manage` |
-| POST | `/api/system/purge` | `settings.manage`，需 `confirm: "CLEAR"` |
+| GET | `/api/system/data-summary` | `system.purge` |
+| POST | `/api/system/purge` | `system.purge`，需 `confirm: "CLEAR"` |
 | GET/POST | `/api/keys`、`/api/keys/:id/revoke` | `keys.manage` |
-| POST | `/api/system/reset-demo` | 超级管理员（生产环境返回 403） |
+| POST | `/api/system/reset-demo` | `system.reset_demo`（生产环境返回 403） |
 
 ### 客户端（`X-STB-Key`）
 
@@ -283,7 +298,8 @@ server/
   overrides.ts        单设备工具开关与停用原因存取
   rate-limit.ts       按 SN 的内存限流
   auth.ts             scrypt、会话、API Key、登录限流
-  permissions.ts      角色与权限点
+  permissions.ts      权限点与内置角色
+  roles.ts            自定义角色与账号单独授权的存取
   seed.ts             确定性演示数据（320 设备 / 60 天，仅开发模式）
   routes/             auth / overview / telemetry / feedback / config / users / system / tool-sync / client
 web/
@@ -300,7 +316,7 @@ data/                 SQLite 数据库、上传目录与初始化 / 演示密钥
 
 开发/演示模式下，首次启动或执行 `pnpm seed` 会生成一份**确定性**的演示数据（随机种子 `20261115`）：
 
-- 320 台校园平板：SN 形如 SN-82D6734780C8，覆盖华为 / 小米 / 荣耀 / 联想 / 三星 / OPPO 等 10 种型号，分布在高一至高三、5 所学校；
+- 320 台校园平板：SN 形如 SN-82D6734780C8，覆盖华为 / 小米 / 荣耀 / 联想 / 三星 / OPPO 等 10 种型号，分布在高一至高三；
 - 60 天遥测：约 10 万条事件（会话开始/结束、工具打开/关闭、检索、崩溃），工作日活跃、周末明显下降；
 - 320 条崩溃：8 类签名，覆盖电子教材超时、词典 OOM、函数编辑器空指针、词库 I/O 等；
 - 58 条反馈：与 STB 真实功能对应（函数编辑器、汉语词典、电子教材、化学配平、深色模式等），含回复、内部备注与状态流转；

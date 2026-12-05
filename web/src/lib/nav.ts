@@ -111,7 +111,7 @@ export const NAV_GROUPS: NavGroup[] = [
         to: '/content',
         label: '内容更新',
         icon: CloudUpload,
-        permission: 'config.view',
+        permission: 'content.view',
         description: '古诗词、公式与交互示意图的云端下发',
       },
       {
@@ -158,7 +158,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: '角色权限',
         icon: ShieldCheck,
         permission: 'users.view',
-        description: '五种角色的能力矩阵',
+        description: '内置与自定义角色的权限',
       },
       {
         to: '/team/audit',
@@ -182,7 +182,7 @@ export const NAV_GROUPS: NavGroup[] = [
         to: '/data',
         label: '数据管理',
         icon: Database,
-        permission: 'settings.manage',
+        permission: 'system.purge',
         description: '选择性清除遥测、反馈与设备数据',
       },
       {
@@ -209,7 +209,7 @@ export const PAGE_META: Record<string, { group: string; title: string; descripti
   '/control/history': { group: '云端控制', title: '发布记录', description: '云端配置的修订历史' },
   '/feedback': { group: '意见反馈', title: '反馈收件箱', description: '用户的建议、问题与内容纠错' },
   '/team': { group: '团队与权限', title: '成员', description: '控制台账号与角色管理' },
-  '/team/roles': { group: '团队与权限', title: '角色权限', description: '五种角色的能力矩阵' },
+  '/team/roles': { group: '团队与权限', title: '角色权限', description: '内置与自定义角色的能力矩阵' },
   '/team/audit': { group: '团队与权限', title: '审计日志', description: '谁在什么时候做了什么' },
   '/settings': { group: '系统', title: '设置', description: '工作区信息、采集策略、密钥与数据' },
   '/data': { group: '系统', title: '数据管理', description: '选择性清除遥测、反馈与设备数据' },

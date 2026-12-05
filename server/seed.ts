@@ -7,7 +7,6 @@ import {
   LATEST_VERSION_CODE,
   PRIMARY_TOOLS,
   RELEASES,
-  SCHOOLS,
   TOOLS,
   TOOL_BY_ID,
 } from './catalog.js'
@@ -87,7 +86,7 @@ interface SeedUser {
   username: string
   displayName: string
   email: string
-  role: 'owner' | 'admin' | 'operator' | 'analyst' | 'viewer'
+  role: string
   password: string
   color: string
   lastLoginDaysAgo: number
@@ -119,7 +118,7 @@ export const SEED_USERS: SeedUser[] = [
     username: 'liuyan',
     displayName: '刘妍',
     email: 'liuyan@stb.edu.cn',
-    role: 'operator',
+    role: 'role_content_ops',
     password: 'STB-team-2026',
     color: '#6B4A8F',
     lastLoginDaysAgo: 0,
@@ -549,7 +548,6 @@ interface SeedDevice {
   version: string
   versionCode: number
   channel: string
-  school: string
   grade: string
   firstSeen: number
   lastSeen: number
@@ -605,6 +603,9 @@ export function seedDatabase(options: { reset: boolean }): {
     database.exec('PRAGMA foreign_keys = OFF;')
     for (const table of [
       'sessions',
+      'notification_reads',
+      'user_permissions',
+      'roles',
       'feedback_messages',
       'feedback',
       'attachments',
@@ -642,6 +643,34 @@ export function seedDatabase(options: { reset: boolean }): {
       .prepare('UPDATE settings SET value = ? WHERE key = ?')
       .run(new Date(now).toISOString(), 'demo_seeded_at')
 
+    /* --------------------------- 自定义角色 -------------------------- */
+    database
+      .prepare(
+        `INSERT INTO roles(id, name, description, tone, permissions, builtin, created_at, updated_at)
+         VALUES(?,?,?,?,?,0,?,?)`,
+      )
+      .run(
+        'role_content_ops',
+        '内容运营',
+        '处理反馈、编辑配置草稿与查看内容版本，发布动作交给管理员',
+        'green',
+        JSON.stringify([
+          'dashboard.view',
+          'telemetry.view',
+          'telemetry.manage',
+          'device.control',
+          'config.view',
+          'config.edit',
+          'content.view',
+          'feedback.view',
+          'feedback.reply',
+          'feedback.manage',
+          'users.view',
+        ]),
+        iso(now),
+        iso(now),
+      )
+
     /* ----------------------------- 账号 ----------------------------- */
     const userIds = new Map<string, string>()
     const insertUser = database.prepare(
@@ -678,7 +707,7 @@ export function seedDatabase(options: { reset: boolean }): {
       '角色        用户名      密码',
       '超级管理员  admin       STB-admin-2026',
       '管理员      chenwei     STB-admin-2026',
-      '运营专员    liuyan      STB-team-2026',
+      '内容运营    liuyan      STB-team-2026',
       '数据分析师  zhaolei     STB-team-2026',
       '只读成员    wangjing    STB-team-2026',
       '',
@@ -692,8 +721,8 @@ export function seedDatabase(options: { reset: boolean }): {
     const devices: SeedDevice[] = []
     const insertDevice = database.prepare(
       `INSERT INTO devices(sn, model, manufacturer, os_version, sdk_int, app_version,
-        version_code, channel, school, grade, first_seen_at, last_seen_at, total_sessions, total_opens)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        version_code, channel, grade, first_seen_at, last_seen_at, total_sessions, total_opens)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
 
     for (let i = 0; i < deviceCount; i += 1) {
@@ -718,7 +747,6 @@ export function seedDatabase(options: { reset: boolean }): {
         version,
         versionCode,
         channel: isBeta ? 'beta' : 'stable',
-        school: pick(SCHOOLS),
         grade: pick(GRADES),
         firstSeen,
         lastSeen: firstSeen,
@@ -1006,7 +1034,6 @@ export function seedDatabase(options: { reset: boolean }): {
         device.version,
         device.versionCode,
         device.channel,
-        device.school,
         device.grade,
         iso(device.firstSeen),
         iso(device.lastSeen),

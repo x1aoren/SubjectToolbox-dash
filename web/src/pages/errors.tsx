@@ -348,7 +348,7 @@ export function ErrorsPage(): React.JSX.Element {
                         <td>
                           <div className="text-[12px] text-ink">{occurrence.model || occurrence.sn}</div>
                           <div className="text-[10px] text-faint">
-                            {occurrence.school} {occurrence.grade} · {occurrence.sn}
+                            {occurrence.grade || '未填写年级'} · {occurrence.sn}
                           </div>
                         </td>
                         <td className="num text-[11.5px] text-muted">{occurrence.appVersion}</td>

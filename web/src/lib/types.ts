@@ -145,7 +145,6 @@ export interface Overview {
     createdAt: string
     appVersion: string
     deviceModel: string
-    school: string
     grade: string
   }>
   activity: Array<{
@@ -177,7 +176,6 @@ export interface Device {
   appVersion: string
   versionCode: number
   channel: string
-  school: string
   grade: string
   firstSeenAt: string
   lastSeenAt: string
@@ -198,7 +196,6 @@ export interface DeviceListResponse {
     versions: Array<{ version: string; count: number }>
     channels: Array<{ channel: string; count: number }>
     grades: Array<{ grade: string; count: number }>
-    schools: Array<{ school: string; count: number }>
   }
 }
 
@@ -246,7 +243,6 @@ export interface EventItem {
   occurredAt: string
   receivedAt: string
   model: string | null
-  school: string | null
   grade: string | null
 }
 
@@ -290,7 +286,6 @@ export interface ErrorDetail {
     occurredAt: string
     resolved: boolean
     model: string
-    school: string
     grade: string
   }>
   versions: Array<{ version: string; count: number }>
@@ -318,7 +313,7 @@ export interface FeedbackItem {
   updatedAt: string
   lastReplyAt: string | null
   closedAt: string | null
-  device: { sn: string; model: string; school: string; grade: string } | null
+  device: { sn: string; model: string; grade: string } | null
   messageCount: number
 }
 
@@ -501,6 +496,10 @@ export interface TeamUser {
   lastLoginAt: string | null
   assignedFeedback: number
   openFeedback: number
+  /** 有效权限（角色 + 单独授予） */
+  permissions: string[]
+  /** 单独授予、角色之外的额外权限 */
+  extraPermissions: string[]
 }
 
 export interface RoleDefinition {
@@ -510,6 +509,8 @@ export interface RoleDefinition {
   tone: string
   permissions: string[]
   memberCount: number
+  /** 内置角色不可修改或删除 */
+  builtin: boolean
 }
 
 export interface PermissionDefinition {
@@ -583,12 +584,14 @@ export interface NotificationsResponse {
     id: number
     actorName: string
     action: string
-    targetType: string
-    targetLabel: string
+    targetType: string | null
+    targetLabel: string | null
     detail: string
     createdAt: string
   }>
   badges: { pending: number; urgent: number; errors: number }
+  unread: { activity: number; feedback: number; total: number }
+  readAt: { activitySeenAt: string; feedbackSeenAt: string }
   lastSeenAt: string | null
 }
 

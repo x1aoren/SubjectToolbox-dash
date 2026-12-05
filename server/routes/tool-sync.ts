@@ -84,7 +84,7 @@ export async function toolSyncRoutes(app: FastifyInstance): Promise<void> {
     const rows = db()
       .prepare(
         `SELECT o.sn, o.tool_id, o.enabled, o.note, o.updated_by_name, o.updated_at,
-                d.model, d.school, d.grade
+                d.model, d.grade
          FROM device_tool_overrides o
          LEFT JOIN devices d ON d.sn = o.sn
          ORDER BY o.updated_at DESC LIMIT 100`,
@@ -100,7 +100,6 @@ export async function toolSyncRoutes(app: FastifyInstance): Promise<void> {
         updatedBy: (row.updated_by_name as string) ?? '',
         updatedAt: row.updated_at as string,
         model: (row.model as string) ?? '',
-        school: (row.school as string) ?? '',
         grade: (row.grade as string) ?? '',
       })),
     }

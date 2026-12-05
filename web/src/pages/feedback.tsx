@@ -7,11 +7,13 @@ import {
   RefreshCw,
   Send,
   Tag,
+  Trash2,
   UserRound,
 } from 'lucide-react'
-import { patch, post } from '../lib/api'
+import { del, patch, post } from '../lib/api'
 import { errorMessage, useAuth, useToast } from '../lib/app-context'
 import { useApi, useDebounced } from '../lib/useApi'
+import { notifyUnreadChanged } from '../lib/unread'
 import {
   CHANNEL_LABELS,
   FEEDBACK_PRIORITY,
@@ -26,6 +28,7 @@ import type {
   FeedbackDetailResponse,
   FeedbackListResponse,
   FeedbackStats,
+  FeedbackMessage,
   StaffMember,
 } from '../lib/types'
 import {
@@ -96,6 +99,8 @@ export function FeedbackPage(): React.JSX.Element {
   const [updating, setUpdating] = useState(false)
   const [tagOpen, setTagOpen] = useState(false)
   const [tagText, setTagText] = useState('')
+  const [deleteMessage, setDeleteMessage] = useState<FeedbackMessage | null>(null)
+  const [deletingMessage, setDeletingMessage] = useState(false)
 
   const list = useApi<FeedbackListResponse>(
     `/api/feedback?status=${status}&type=${type}&priority=${priority}&assignee=${assignee}&sort=${sort}&q=${encodeURIComponent(debouncedQ)}&page=${page}&pageSize=15`,
@@ -109,12 +114,20 @@ export function FeedbackPage(): React.JSX.Element {
     setPage(1)
   }, [status, debouncedQ, type, priority, assignee, sort])
 
+  // 进入收件箱即视为看过新反馈：服务端记录已读时间，侧栏红点立刻消失
+  useEffect(() => {
+    void post('/api/notifications/read', { scope: 'feedback' })
+      .then(() => notifyUnreadChanged())
+      .catch(() => undefined)
+  }, [])
+
   const counts = stats.data?.byStatus ?? {}
   const staff: StaffMember[] = list.data?.staff ?? []
   const feedback = detail.data?.feedback
   const messages = detail.data?.messages ?? []
   const canReply = can('feedback.reply')
   const canManage = can('feedback.manage')
+  const canDeleteMessage = can('feedback.delete')
 
   const unassigned = useMemo(
     () => staff.find((member) => member.id === feedback?.assigneeId),
@@ -144,6 +157,21 @@ export function FeedbackPage(): React.JSX.Element {
       toast(errorMessage(error), 'error')
     } finally {
       setUpdating(false)
+    }
+  }
+
+  const removeMessage = async (): Promise<void> => {
+    if (!selected || !deleteMessage) return
+    setDeletingMessage(true)
+    try {
+      await del(`/api/feedback/${selected}/messages/${deleteMessage.id}`)
+      toast('留言已删除', 'success')
+      setDeleteMessage(null)
+      refreshAll()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setDeletingMessage(false)
     }
   }
 
@@ -268,7 +296,7 @@ export function FeedbackPage(): React.JSX.Element {
               <tr>
                 <th>反馈</th>
                 <th>类型</th>
-                <th>设备</th>
+                <th>设备 SN</th>
                 <th>版本</th>
                 <th>优先级</th>
                 <th>状态</th>
@@ -308,9 +336,10 @@ export function FeedbackPage(): React.JSX.Element {
                       <Badge tone={typeStyle.tone}>{typeStyle.label}</Badge>
                     </td>
                     <td>
-                      <div className="text-[11.5px] text-ink">{item.device?.model || '—'}</div>
+                      <div className="font-mono text-[11.5px] text-ink">{item.sn || '—'}</div>
                       <div className="text-[10px] text-faint">
-                        {item.device?.grade || ''} {item.device?.school || ''}
+                        {item.device?.model || '未登记设备'}
+                        {item.device?.grade ? ` · ${item.device.grade}` : ''}
                       </div>
                     </td>
                     <td className="num text-[11.5px] text-muted">{item.appVersion ?? '—'}</td>
@@ -446,7 +475,28 @@ export function FeedbackPage(): React.JSX.Element {
                 ) : null}
               </div>
 
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+              <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                <div>
+                  <div className="mb-1 text-[10px] text-faint">类型</div>
+                  {canManage ? (
+                    <Select
+                      value={feedback.type}
+                      disabled={updating}
+                      onChange={(event) => void updateField({ type: event.target.value }, '反馈类型已更新')}
+                      className="h-8 text-[12px]"
+                    >
+                      {Object.entries(FEEDBACK_TYPE).map(([key, value]) => (
+                        <option key={key} value={key}>
+                          {value.label}
+                        </option>
+                      ))}
+                    </Select>
+                  ) : (
+                    <Badge tone={(FEEDBACK_TYPE[feedback.type] ?? FEEDBACK_TYPE.other!).tone}>
+                      {(FEEDBACK_TYPE[feedback.type] ?? FEEDBACK_TYPE.other!).label}
+                    </Badge>
+                  )}
+                </div>
                 <div>
                   <div className="mb-1 text-[10px] text-faint">状态</div>
                   {canManage ? (
@@ -545,7 +595,7 @@ export function FeedbackPage(): React.JSX.Element {
                     to={`/telemetry/devices/${encodeURIComponent(feedback.device.sn)}`}
                     className="text-[11px] text-muted transition hover:text-brand"
                   >
-                    {feedback.device.model} · {feedback.device.school} {feedback.device.grade}
+                    {feedback.device.model || '未知设备'} · {feedback.device.grade || '未填写年级'}
                   </Link>
                   <span className="ml-auto font-mono text-[9.5px] text-faint">{feedback.device.sn}</span>
                 </div>
@@ -596,6 +646,17 @@ export function FeedbackPage(): React.JSX.Element {
                           <span className="text-faint" title={formatDateTime(message.createdAt)}>
                             {relativeTime(message.createdAt)}
                           </span>
+                          {canDeleteMessage ? (
+                            <button
+                              type="button"
+                              aria-label="删除这条留言"
+                              title="删除这条留言"
+                              onClick={() => setDeleteMessage(message)}
+                              className="rounded p-0.5 text-faint transition hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          ) : null}
                         </div>
                         <div
                           className={cn(
@@ -625,6 +686,44 @@ export function FeedbackPage(): React.JSX.Element {
           <EmptyState title="反馈详情加载失败" description="请关闭抽屉后重试。" />
         )}
       </Drawer>
+
+      <Modal
+        open={Boolean(deleteMessage)}
+        onClose={() => setDeleteMessage(null)}
+        title="删除这条留言"
+        description="删除后不可恢复，客户端与后台的对话记录里都会移除这条留言。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setDeleteMessage(null)}>
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              icon={<Trash2 size={12} />}
+              loading={deletingMessage}
+              onClick={() => void removeMessage()}
+            >
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        {deleteMessage ? (
+          <div className="rounded-xl border border-line bg-surface-2 p-3.5">
+            <div className="mb-1.5 flex items-center gap-2 text-[10.5px] text-faint">
+              <span className="font-medium text-ink">{deleteMessage.authorName}</span>
+              <span>{formatDateTime(deleteMessage.createdAt)}</span>
+              {deleteMessage.internal ? (
+                <span className="rounded bg-warn-soft px-1 py-0.5 text-[9px] text-warn">内部备注</span>
+              ) : null}
+            </div>
+            <p className="max-h-[220px] overflow-y-auto whitespace-pre-wrap text-[12px] leading-6 text-ink">
+              {deleteMessage.body}
+            </p>
+          </div>
+        ) : null}
+      </Modal>
 
       <Modal
         open={tagOpen}

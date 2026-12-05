@@ -1,7 +1,27 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requirePermission } from '../auth.js'
-import { generatePassword, hashPassword, isValidPassword } from '../auth.js'
-import { can, isRoleId, PERMISSIONS, ROLES, ROLE_BY_ID, type RoleId } from '../permissions.js'
+import { generatePassword, hashPassword, isValidPassword, type SessionUser } from '../auth.js'
+import {
+  PERMISSIONS,
+  ROLE_TONES,
+  can,
+  normalizePermissions,
+  type PermissionKey,
+  type RoleTone,
+} from '../permissions.js'
+import {
+  allRoles,
+  createRole,
+  deleteRole,
+  effectivePermissions,
+  isRoleId,
+  roleById,
+  roleMemberCount,
+  roleName,
+  rolePermissions,
+  setUserPermissions,
+  updateRole,
+} from '../roles.js'
 import { db, nowIso } from '../db.js'
 import { audit, clampText, fail, paged, pagination } from '../http.js'
 
@@ -12,7 +32,7 @@ interface UserListRow {
   username: string
   display_name: string
   email: string
-  role: RoleId
+  role: string
   status: string
   avatar_color: string
   created_at: string
@@ -24,19 +44,23 @@ interface UserListRow {
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,23}$/
 
 function userJson(row: UserListRow) {
+  const permissions = effectivePermissions(row.id, row.role)
+  const base = new Set(rolePermissions(row.role))
   return {
     id: row.id,
     username: row.username,
     displayName: row.display_name,
     email: row.email,
     role: row.role,
-    roleName: ROLE_BY_ID.get(row.role)?.name ?? row.role,
+    roleName: roleName(row.role),
     status: row.status,
     avatarColor: row.avatar_color,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
     assignedFeedback: Number(row.assigned_count ?? 0),
     openFeedback: Number(row.open_count ?? 0),
+    permissions,
+    extraPermissions: row.role === 'owner' ? [] : permissions.filter((key) => !base.has(key)),
   }
 }
 
@@ -61,9 +85,74 @@ function activeOwnerCount(excludeId?: string): number {
   ).n
 }
 
-function assertCanTouch(actorRole: RoleId, targetRole: RoleId, action: string): void {
+function assertCanTouch(actorRole: string, targetRole: string, action: string): void {
   if (actorRole !== 'owner' && targetRole === 'owner') {
     fail(403, 'owner_protected', `只有超级管理员可以${action}超级管理员账号`)
+  }
+}
+
+/** 非超级管理员只能分配「权限不超过自己」的角色 / 授权，防止越权提升。 */
+function assertWithinActor(actor: SessionUser, permissions: PermissionKey[], label: string): void {
+  if (actor.role === 'owner') return
+  const missing = permissions.filter((permission) => !actor.permissions.includes(permission))
+  if (missing.length > 0) {
+    fail(
+      403,
+      'permission_exceeds_actor',
+      `不能授予超出自己权限的${label}：${missing
+        .map((key) => PERMISSIONS.find((item) => item.key === key)?.name ?? key)
+        .join('、')}`,
+    )
+  }
+}
+
+function assertAssignableRole(actor: SessionUser, roleId: string): void {
+  assertWithinActor(actor, rolePermissions(roleId), '角色')
+}
+
+function roleJson(role: ReturnType<typeof roleById>) {
+  if (!role) return null
+  return {
+    ...role,
+    memberCount: roleMemberCount(role.id),
+  }
+}
+
+function parseRoleInput(body: Row, partial: boolean): {
+  name?: string
+  description?: string
+  tone?: RoleTone
+  permissions?: PermissionKey[]
+} {
+  const result: {
+    name?: string
+    description?: string
+    tone?: RoleTone
+    permissions?: PermissionKey[]
+  } = {}
+  if (body.name !== undefined || !partial) {
+    const name = clampText(body.name, 20)
+    if (name.length < 2) fail(400, 'invalid_role_name', '角色名称需为 2–20 个字符')
+    result.name = name
+  }
+  if (body.description !== undefined) {
+    result.description = clampText(body.description, 80)
+  }
+  if (body.tone !== undefined) {
+    const tone = String(body.tone) as RoleTone
+    if (!ROLE_TONES.includes(tone)) fail(400, 'invalid_role_tone', '无效的角色配色')
+    result.tone = tone
+  }
+  if (body.permissions !== undefined) {
+    if (!Array.isArray(body.permissions)) fail(400, 'invalid_permissions', 'permissions 必须是数组')
+    result.permissions = normalizePermissions(body.permissions)
+  }
+  return result
+}
+
+function assertRoleNameFree(name: string, excludeId?: string): void {
+  if (allRoles().some((role) => role.id !== excludeId && role.name.toLowerCase() === name.toLowerCase())) {
+    fail(409, 'role_name_taken', '已有同名角色')
   }
 }
 
@@ -99,25 +188,98 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       .all(...params) as unknown as UserListRow[]
     return {
       items: rows.map(userJson),
-      roles: ROLES.map((roleItem) => ({
+      roles: allRoles().map((roleItem) => ({
         ...roleItem,
-        memberCount: rows.filter((row) => row.role === roleItem.id).length,
-      })),
+        memberCount: roleMemberCount(roleItem.id),
+      })).sort((left, right) => {
+        const order = ['owner', 'admin', 'analyst', 'viewer']
+        const leftIndex = order.indexOf(left.id)
+        const rightIndex = order.indexOf(right.id)
+        return (leftIndex === -1 ? 99 : leftIndex) - (rightIndex === -1 ? 99 : rightIndex)
+      }),
     }
   })
 
   app.get('/api/roles', async (request) => {
     requirePermission(request, 'users.view')
-    const counts = db()
-      .prepare('SELECT role, COUNT(*) AS n FROM users GROUP BY role')
-      .all() as Array<{ role: string; n: number }>
     return {
-      roles: ROLES.map((role) => ({
-        ...role,
-        memberCount: Number(counts.find((row) => row.role === role.id)?.n ?? 0),
-      })),
+      roles: allRoles()
+        .map((role) => ({ ...role, memberCount: roleMemberCount(role.id) }))
+        .sort((left, right) => {
+          const order = ['owner', 'admin', 'analyst', 'viewer']
+          const leftIndex = order.indexOf(left.id)
+          const rightIndex = order.indexOf(right.id)
+          return (leftIndex === -1 ? 99 : leftIndex) - (rightIndex === -1 ? 99 : rightIndex)
+        }),
       permissions: PERMISSIONS,
+      tones: ROLE_TONES,
     }
+  })
+
+  app.post('/api/roles', async (request) => {
+    const actor = requirePermission(request, 'roles.manage')
+    const body = (request.body ?? {}) as Row
+    const input = parseRoleInput(body, false)
+    const permissions = input.permissions ?? []
+    assertWithinActor(actor, permissions, '角色权限')
+    assertRoleNameFree(input.name!)
+    const role = createRole({
+      name: input.name!,
+      description: input.description ?? '',
+      tone: input.tone ?? 'green',
+      permissions,
+    })
+    audit(
+      request,
+      actor,
+      'role.create',
+      'role',
+      role.id,
+      role.name,
+      `创建自定义角色「${role.name}」，${permissions.length} 项权限`,
+    )
+    return { role: roleJson(role) }
+  })
+
+  app.patch('/api/roles/:id', async (request) => {
+    const actor = requirePermission(request, 'roles.manage')
+    const id = String((request.params as Row).id)
+    const target = roleById(id)
+    if (!target) fail(404, 'not_found', '角色不存在')
+    if (target.builtin) fail(400, 'builtin_role', '内置角色不可修改')
+    const input = parseRoleInput((request.body ?? {}) as Row, true)
+    if (input.name) assertRoleNameFree(input.name, id)
+    if (input.permissions) assertWithinActor(actor, input.permissions, '角色权限')
+    const role = updateRole(id, input)
+    audit(
+      request,
+      actor,
+      'role.update',
+      'role',
+      id,
+      role.name,
+      `更新角色「${role.name}」，${role.permissions.length} 项权限`,
+    )
+    return { role: roleJson(role) }
+  })
+
+  app.delete('/api/roles/:id', async (request) => {
+    const actor = requirePermission(request, 'roles.manage')
+    const id = String((request.params as Row).id)
+    const target = roleById(id)
+    if (!target) fail(404, 'not_found', '角色不存在')
+    if (target.builtin) fail(400, 'builtin_role', '内置角色不可删除')
+    const { movedMembers } = deleteRole(id)
+    audit(
+      request,
+      actor,
+      'role.delete',
+      'role',
+      id,
+      target.name,
+      `删除角色「${target.name}」${movedMembers > 0 ? `，${movedMembers} 位成员回退为只读成员` : ''}`,
+    )
+    return { ok: true, movedMembers }
   })
 
   app.post('/api/users', async (request) => {
@@ -128,6 +290,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       email?: string
       role?: string
       password?: string
+      permissions?: unknown
     }
     const username = clampText(body.username, 24).toLowerCase()
     const displayName = clampText(body.displayName, 32)
@@ -141,6 +304,9 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
     if (actor.role !== 'owner' && role === 'owner') {
       fail(403, 'owner_required', '只有超级管理员可以创建超级管理员账号')
     }
+    assertAssignableRole(actor, role)
+    const extras = normalizePermissions(body.permissions)
+    assertWithinActor(actor, extras, '额外权限')
     if (db().prepare('SELECT id FROM users WHERE username = ?').get(username)) {
       fail(409, 'username_taken', '该用户名已被占用')
     }
@@ -169,6 +335,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
         createdAt,
         providedPassword ? 0 : 1,
       )
+    if (extras.length > 0) setUserPermissions(id, extras, actor.id)
     audit(
       request,
       actor,
@@ -176,7 +343,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       'user',
       id,
       displayName,
-      `创建账号 ${username}，角色「${ROLE_BY_ID.get(role)?.name}」`,
+      `创建账号 ${username}，角色「${roleName(role)}」${extras.length > 0 ? `，额外 ${extras.length} 项权限` : ''}`,
     )
     return {
       user: userJson(getUser(id)!),
@@ -223,9 +390,10 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       if (target.role === 'owner' && activeOwnerCount(id) === 0) {
         fail(400, 'last_owner', '至少要保留一个可用的超级管理员')
       }
+      assertAssignableRole(actor, body.role)
       updates.push('role = ?')
       values.push(body.role)
-      notes.push(`角色改为「${ROLE_BY_ID.get(body.role)?.name}」`)
+      notes.push(`角色改为「${roleName(body.role)}」`)
     }
     if (body.status !== undefined && body.status !== target.status) {
       if (body.status !== 'active' && body.status !== 'disabled') {
@@ -249,6 +417,33 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
       db().prepare('DELETE FROM sessions WHERE user_id = ?').run(id)
     }
     audit(request, actor, 'user.update', 'user', id, target.display_name, notes.join('；'))
+    return { user: userJson(getUser(id)!) }
+  })
+
+  app.put('/api/users/:id/permissions', async (request) => {
+    const actor = requirePermission(request, 'grants.manage')
+    const id = String((request.params as Row).id)
+    const target = getUser(id)
+    if (!target) fail(404, 'not_found', '账号不存在')
+    assertCanTouch(actor.role, target.role, '调整')
+    if (target.role === 'owner') fail(400, 'owner_permissions', '超级管理员已拥有全部权限，无需单独授予')
+    const body = (request.body ?? {}) as { permissions?: unknown }
+    if (!Array.isArray(body.permissions)) fail(400, 'invalid_permissions', 'permissions 必须是数组')
+    const permissions = normalizePermissions(body.permissions)
+    assertWithinActor(actor, permissions, '额外权限')
+    setUserPermissions(id, permissions, actor.id)
+    db().prepare('DELETE FROM sessions WHERE user_id = ?').run(id)
+    audit(
+      request,
+      actor,
+      'user.permissions',
+      'user',
+      id,
+      target.display_name,
+      permissions.length > 0
+        ? `单独授予 ${permissions.length} 项权限：${permissions.join('、')}`
+        : '清空了单独授予的权限',
+    )
     return { user: userJson(getUser(id)!) }
   })
 
@@ -290,7 +485,7 @@ export async function userRoutes(app: FastifyInstance): Promise<void> {
 
 export async function auditRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/audit', async (request: FastifyRequest) => {
-    requirePermission(request, 'audit.view')
+    const viewer = requirePermission(request, 'audit.view')
     const page = pagination(request.query as Row, 30, 100)
     const q = typeof (request.query as Row).q === 'string' ? String((request.query as Row).q).trim() : ''
     const action = typeof (request.query as Row).action === 'string' ? String((request.query as Row).action) : ''
@@ -337,7 +532,7 @@ export async function auditRoutes(app: FastifyInstance): Promise<void> {
         page,
       ),
       actions,
-      canExport: can(requirePermission(request, 'audit.view').role, 'settings.manage'),
+      canExport: can(viewer, 'settings.manage'),
     }
   })
 }

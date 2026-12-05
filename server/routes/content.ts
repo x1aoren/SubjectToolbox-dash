@@ -1,7 +1,7 @@
 /**
  * 内容版本的管理端接口（控制台用）。
  *
- * 权限沿用云端配置那一套：`config.view` 看、`config.publish` 发。
+ * 权限独立于云端配置：`content.view` 查看、`content.publish` 发布 / 回滚。
  * 内容发布是一次不可逆的写入（新版本只会追加），回滚靠「把生效版本指回旧版」。
  */
 import type { FastifyInstance } from 'fastify'
@@ -29,7 +29,7 @@ const DIAGRAM_PARENTS = new Set(
 
 export async function contentRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/content/versions', async (request) => {
-    requirePermission(request, 'config.view')
+    requirePermission(request, 'content.view')
     return {
       ok: true,
       active: activeContent(),
@@ -43,7 +43,7 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.get('/api/content/versions/:version', async (request) => {
-    requirePermission(request, 'config.view')
+    requirePermission(request, 'content.view')
     const version = Number((request.params as Row).version)
     if (!Number.isFinite(version)) fail(400, 'invalid_version', '版本号不合法')
     const detail = contentVersionDetail(version)
@@ -52,7 +52,7 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post('/api/content/publish', async (request) => {
-    const user = requirePermission(request, 'config.publish')
+    const user = requirePermission(request, 'content.publish')
     const body = (request.body ?? {}) as Row
 
     const rawFiles = Array.isArray(body.files) ? body.files : []
@@ -147,7 +147,7 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post('/api/content/activate', async (request) => {
-    const user = requirePermission(request, 'config.publish')
+    const user = requirePermission(request, 'content.publish')
     const body = (request.body ?? {}) as Row
     const version = Number(body.version)
     if (!Number.isFinite(version)) fail(400, 'invalid_version', '版本号不合法')

@@ -17,9 +17,11 @@ import {
   X,
 } from 'lucide-react'
 import { useApi, useInterval } from '../lib/useApi'
+import { post } from '../lib/api'
 import { useAuth, useTheme, useToast } from '../lib/app-context'
 import { allNavItems, NAV_GROUPS, resolvePage } from '../lib/nav'
 import { auditLabel, formatRelative } from '../lib/format'
+import { NOTIFICATIONS_CHANGED, notifyUnreadChanged } from '../lib/unread'
 import type { NotificationsResponse } from '../lib/types'
 import { Avatar, Badge, Button, IconButton, cn } from './ui'
 import { BrandMark } from './brand'
@@ -27,7 +29,13 @@ import { BrandMark } from './brand'
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
   const { can } = useAuth()
   const notifications = useApi<NotificationsResponse>('/api/notifications')
-  const pending = notifications.data?.badges.pending ?? 0
+  const unreadFeedback = notifications.data?.unread.feedback ?? 0
+
+  useEffect(() => {
+    const handler = (): void => notifications.reload()
+    window.addEventListener(NOTIFICATIONS_CHANGED, handler)
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED, handler)
+  }, [notifications.reload])
 
   return (
     <nav className="scroll-area flex-1 pb-4 pt-1">
@@ -53,9 +61,12 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }): React.JSX.Elem
                       className={isActive ? 'text-brand' : 'text-faint'}
                     />
                     <span className="flex-1 truncate">{item.label}</span>
-                    {item.to === '/feedback' && pending > 0 ? (
-                      <span className="num rounded-full bg-warn-soft px-1.5 text-[10px] font-medium leading-[17px] text-warn">
-                        {pending}
+                    {item.to === '/feedback' && can('feedback.view') && unreadFeedback > 0 ? (
+                      <span
+                        className="num rounded-full bg-danger-soft px-1.5 text-[10px] font-medium leading-[17px] text-danger"
+                        title={`${unreadFeedback} 条新反馈`}
+                      >
+                        {unreadFeedback}
                       </span>
                     ) : null}
                   </>
@@ -138,28 +149,58 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }): React.JSX.
 function NotificationCenter(): React.JSX.Element {
   const notifications = useApi<NotificationsResponse>('/api/notifications')
   const [open, setOpen] = useState(false)
+  // 打开面板的瞬间先把红点收掉（服务端随后写入已读进度），不必等刷新
+  const [activitySeen, setActivitySeen] = useState(false)
   const ref = useRef<HTMLDivElement | null>(null)
   const navigate = useNavigate()
   useInterval(() => notifications.reload(), 60_000)
 
   useEffect(() => {
+    const handler = (): void => notifications.reload()
+    window.addEventListener(NOTIFICATIONS_CHANGED, handler)
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED, handler)
+  }, [notifications.reload])
+
+  useEffect(() => {
     if (!open) return
     const handler = (event: MouseEvent): void => {
-      if (!ref.current?.contains(event.target as Node)) setOpen(false)
+      if (!ref.current?.contains(event.target as Node)) {
+        setOpen(false)
+        setActivitySeen(false)
+      }
     }
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
   }, [open])
 
   const badges = notifications.data?.badges
-  const total = (badges?.pending ?? 0) + (badges?.errors ?? 0)
+  const unread = notifications.data?.unread
+  // 铃铛红点只表示「通知与动态」里尚未查看的审计动态；新反馈由侧栏「反馈收件箱」徽标提示
+  const total = activitySeen ? 0 : unread?.activity ?? 0
+
+  const toggleOpen = (): void => {
+    if (open) {
+      setOpen(false)
+      setActivitySeen(false)
+      notifications.reload()
+      return
+    }
+    setOpen(true)
+    setActivitySeen(true)
+    void post('/api/notifications/read', { scope: 'activity' })
+      .then(() => {
+        notifyUnreadChanged()
+        notifications.reload()
+      })
+      .catch(() => undefined)
+  }
 
   return (
     <div className="relative" ref={ref}>
       <button
         type="button"
         aria-label="通知"
-        onClick={() => setOpen((value) => !value)}
+        onClick={toggleOpen}
         className={cn(
           'relative flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-surface-3 hover:text-ink',
           open && 'bg-surface-3 text-ink',
@@ -179,22 +220,30 @@ function NotificationCenter(): React.JSX.Element {
                 {badges?.pending ?? 0} 条待处理反馈 · {badges?.errors ?? 0} 条未解决崩溃
               </div>
             </div>
-            <Badge tone={total > 0 ? 'amber' : 'neutral'}>{total > 0 ? '待关注' : '已清空'}</Badge>
+            <Badge tone={total > 0 ? 'red' : 'neutral'}>{total > 0 ? `${total} 条未读` : '已读完'}</Badge>
           </div>
           <div className="max-h-[320px] overflow-y-auto">
-            {(notifications.data?.activity ?? []).slice(0, 6).map((item) => (
-              <div key={item.id} className="flex gap-2.5 border-b border-line/70 px-4 py-2.5 last:border-0">
-                <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand/60" />
-                <div className="min-w-0">
-                  <div className="text-[12px] leading-5 text-ink">
-                    <span className="font-medium">{item.actorName}</span>
-                    <span className="text-muted"> · {auditLabel(item.action)}</span>
+            {(notifications.data?.activity ?? []).slice(0, 6).map((item) => {
+              const label = auditLabel(item.action)
+              const detail = item.targetLabel || item.detail || ''
+              // 登录 / 退出这类动作的 detail 与动作名相同，避免重复显示两行
+              const secondary = detail && detail !== label ? detail : ''
+              return (
+                <div key={item.id} className="flex gap-2.5 border-b border-line/70 px-4 py-2.5 last:border-0">
+                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-brand/60" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12px] leading-5 text-ink">
+                      <span className="font-medium">{item.actorName || '匿名'}</span>
+                      <span className="text-muted"> · {label}</span>
+                    </div>
+                    {secondary ? <div className="truncate text-[11px] text-faint">{secondary}</div> : null}
+                    <div className="mt-0.5 text-[10px] text-faint" title={item.createdAt}>
+                      {formatRelative(item.createdAt)}
+                    </div>
                   </div>
-                  <div className="truncate text-[11px] text-faint">{item.targetLabel || item.detail}</div>
-                  <div className="mt-0.5 text-[10px] text-faint">{formatRelative(item.createdAt)}</div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
             {(notifications.data?.activity ?? []).length === 0 ? (
               <div className="px-4 py-8 text-center text-[12px] text-faint">暂无动态</div>
             ) : null}
@@ -203,6 +252,7 @@ function NotificationCenter(): React.JSX.Element {
             type="button"
             onClick={() => {
               setOpen(false)
+              setActivitySeen(false)
               navigate('/team/audit')
             }}
             className="flex w-full items-center justify-center gap-1 border-t border-line bg-surface-2 py-2.5 text-[12px] text-muted transition hover:text-ink"

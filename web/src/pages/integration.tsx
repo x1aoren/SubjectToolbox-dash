@@ -77,7 +77,6 @@ export function IntegrationPage(): React.JSX.Element {
     "appVersion": "1.1.0",
     "versionCode": 2,
     "channel": "stable",
-    "school": "市第二中学",
     "grade": "高二"
   }'`,
     },

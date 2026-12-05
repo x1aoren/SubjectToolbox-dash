@@ -66,7 +66,7 @@ export function DeviceDetailPage(): React.JSX.Element {
       : null,
   )
 
-  const canEdit = can('config.edit')
+  const canEdit = can('device.control')
 
   const setToolOverride = async (tool: DeviceOverrideTool, enabled: boolean | null): Promise<void> => {
     setUpdatingTool(tool.toolId)
@@ -214,9 +214,7 @@ export function DeviceDetailPage(): React.JSX.Element {
               >
                 <Copy size={12} />
               </button>
-              <span className="text-[11px] text-faint">
-                · {device.school || '未填写学校'} {device.grade}
-              </span>
+              <span className="text-[11px] text-faint">· {device.grade || '未填写年级'}</span>
             </div>
           </div>
         </div>
@@ -525,9 +523,7 @@ export function DeviceDetailPage(): React.JSX.Element {
               <KeyValue label="应用版本">
                 {device.appVersion}（code {device.versionCode}）
               </KeyValue>
-              <KeyValue label="学校 / 年级">
-                {device.school || '未填写'} {device.grade}
-              </KeyValue>
+              <KeyValue label="年级">{device.grade || '未填写'}</KeyValue>
               <KeyValue label="首次活跃">{formatDateTime(device.firstSeenAt)}</KeyValue>
               <KeyValue label="最近活跃">{formatDateTime(device.lastSeenAt)}</KeyValue>
             </div>

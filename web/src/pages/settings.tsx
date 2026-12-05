@@ -324,7 +324,7 @@ function SecuritySection(): React.JSX.Element {
             <div>
               <div className="text-[12px] font-medium text-ink">权限跟随角色</div>
               <p className="mt-0.5 text-[10.5px] leading-4 text-muted">
-                你的角色是「{user?.roleName}」。需要调整权限时，请超级管理员在成员页修改角色。
+                你的角色是「{user?.roleName}」。需要调整权限时，请管理员在「成员」或「角色权限」页调整角色或单独授权。
               </p>
             </div>
           </div>

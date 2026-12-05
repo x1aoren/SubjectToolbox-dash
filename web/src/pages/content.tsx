@@ -111,7 +111,7 @@ export function ContentPage(): React.JSX.Element {
   const [editing, setEditing] = useState<DraftDiagram | null>(null)
   const [replacing, setReplacing] = useState<{ path: string; file: PendingFile } | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
-  const canPublish = can('config.publish')
+  const canPublish = can('content.publish')
 
   const activeVersion = data?.active.version ?? 0
 

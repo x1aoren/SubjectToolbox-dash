@@ -2,7 +2,8 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { db, nowIso } from './db.js'
 import { IS_PRODUCTION } from './env.js'
-import { can, permissionsOf, roleName, type PermissionKey, type RoleId } from './permissions.js'
+import { can, type PermissionKey } from './permissions.js'
+import { effectivePermissions, roleName, rolePermissions } from './roles.js'
 
 export const SESSION_COOKIE = 'stb_console_session'
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -12,7 +13,7 @@ export interface UserRow {
   username: string
   display_name: string
   email: string
-  role: RoleId
+  role: string
   password_hash: string
   status: string
   avatar_color: string
@@ -26,16 +27,20 @@ export interface SessionUser {
   username: string
   displayName: string
   email: string
-  role: RoleId
+  role: string
   roleName: string
   status: string
   avatarColor: string
   createdAt: string
   lastLoginAt: string | null
   permissions: PermissionKey[]
+  /** 单独授予的额外权限（不含角色自带），用于成员页展示 */
+  extraPermissions: PermissionKey[]
 }
 
 export function publicUser(row: UserRow): SessionUser {
+  const permissions = effectivePermissions(row.id, row.role)
+  const base = new Set(rolePermissions(row.role))
   return {
     id: row.id,
     username: row.username,
@@ -47,7 +52,8 @@ export function publicUser(row: UserRow): SessionUser {
     avatarColor: row.avatar_color,
     createdAt: row.created_at,
     lastLoginAt: row.last_login_at,
-    permissions: permissionsOf(row.role),
+    permissions,
+    extraPermissions: row.role === 'owner' ? [] : permissions.filter((key) => !base.has(key)),
   }
 }
 
@@ -155,7 +161,7 @@ export function requireUser(request: FastifyRequest): SessionUser {
 
 export function requirePermission(request: FastifyRequest, permission: PermissionKey): SessionUser {
   const user = requireUser(request)
-  if (!can(user.role, permission)) {
+  if (!can(user, permission)) {
     const error = new Error('当前角色没有这项权限') as Error & { statusCode: number; code: string }
     error.statusCode = 403
     error.code = 'forbidden'
