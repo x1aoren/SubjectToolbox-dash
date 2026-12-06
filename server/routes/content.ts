@@ -9,6 +9,7 @@ import { requirePermission } from '../auth.js'
 import { audit, clampText, fail } from '../http.js'
 import {
   activeContent,
+  contentCoverage,
   contentVersionDetail,
   listContentVersions,
   publishContentVersion,
@@ -39,6 +40,7 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
         subjectId: TOOL_BY_ID.get(id)?.subjectId ?? 'other',
       })),
       versions: listContentVersions(),
+      coverage: contentCoverage(),
     }
   })
 

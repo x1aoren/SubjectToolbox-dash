@@ -181,6 +181,9 @@ export interface Device {
   lastSeenAt: string
   totalSessions: number
   totalOpens: number
+  /** 客户端最近一次心跳上报的内容版本；0 表示尚未上报。 */
+  contentVersion: number
+  contentReportedAt: string
   status: 'online' | 'active' | 'stale'
   feedbackCount: number
   overrideCount: number
@@ -197,10 +200,23 @@ export interface DeviceListResponse {
     channels: Array<{ channel: string; count: number }>
     grades: Array<{ grade: string; count: number }>
   }
+  activeContentVersion: number
+}
+
+export interface DeviceContentInfo {
+  version: number
+  reported: boolean
+  reportedAt: string
+  latestVersion: number
+  upToDate: boolean
+  diagrams: Array<{ id: string; parentId: string; title: string; kind: 'html' | 'image' }>
+  latestDiagramCount: number
+  latestDiagrams: Array<{ id: string; parentId: string; title: string; kind: 'html' | 'image' }>
 }
 
 export interface DeviceDetailResponse {
   device: Device
+  content: DeviceContentInfo
   usage: Array<{ date: string; sessions: number; toolOpens: number }>
   tools: Array<{ toolId: string; title: string; subjectId: string; opens: number; days: number }>
   recentEvents: Array<{
@@ -751,9 +767,18 @@ export interface ContentVersionDetail extends ContentVersionSummary {
   changes: ContentChangeItem[]
 }
 
+export interface ContentCoverage {
+  deviceCount: number
+  reportedDevices: number
+  latestVersion: number
+  versions: Array<{ version: number; devices: number }>
+  diagrams: Array<{ id: string; title: string; parentId: string; devices: number }>
+}
+
 export interface ContentVersionsResponse {
   ok: boolean
   active: { version: number; notes: string }
   diagramParents: Array<{ id: string; title: string; subjectId: string }>
   versions: ContentVersionSummary[]
+  coverage: ContentCoverage
 }

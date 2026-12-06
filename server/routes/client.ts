@@ -222,8 +222,19 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     }
     // 心跳语义：能每 30–60 秒轮询一次，说明这台设备正在前台使用。
     // 顺手刷新 last_seen_at，否则控制台的「在线 / 活跃」要等到下一次遥测上报才更新。
+    // contentVersion 是客户端当前生效的内容版本：后台据此反推它已经拿到哪些示意图。
     if (sn !== 'anonymous') {
-      db().prepare('UPDATE devices SET last_seen_at = ? WHERE sn = ?').run(nowIso(), sn)
+      const at = nowIso()
+      const rawContent = Number(query.contentVersion)
+      if (Number.isFinite(rawContent) && rawContent >= 0) {
+        db()
+          .prepare(
+            'UPDATE devices SET last_seen_at = ?, content_version = ?, content_reported_at = ? WHERE sn = ?',
+          )
+          .run(at, Math.floor(rawContent), at, sn)
+      } else {
+        db().prepare('UPDATE devices SET last_seen_at = ? WHERE sn = ?').run(at, sn)
+      }
     }
     return {
       ok: true,
@@ -281,6 +292,14 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
         at,
         at,
       )
+
+    // 首次注册时也带上内容版本；老客户端没有这个字段就保持默认值 0（未上报）
+    const contentVersion = Number(body.contentVersion)
+    if (Number.isFinite(contentVersion) && contentVersion >= 0) {
+      db()
+        .prepare('UPDATE devices SET content_version = ?, content_reported_at = ? WHERE sn = ?')
+        .run(Math.floor(contentVersion), at, sn)
+    }
 
     const toolsSynced = syncClientTools(sn, body.tools, at)
     const { config, revision } = publishedConfig()

@@ -143,6 +143,7 @@ export function ContentPage(): React.JSX.Element {
   const canPublish = can('content.publish')
 
   const activeVersion = data?.active.version ?? 0
+  const coverage = data?.coverage
 
   // 打开页面就拉当前生效版本的明细，作为编辑基线
   const loadActive = async (version: number): Promise<void> => {
@@ -252,6 +253,59 @@ export function ContentPage(): React.JSX.Element {
           客户端下次同步后连本地副本也会清掉。
         </span>
       </div>
+
+      {coverage ? (
+        <Card className="mb-3">
+          <CardHeader
+            title="设备内容覆盖"
+            description={`已上报 ${coverage.reportedDevices} / ${coverage.deviceCount} 台设备 · 当前生效 v${activeVersion}`}
+            action={<Layers size={15} className="text-faint" />}
+          />
+          <div className="px-4 pb-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {coverage.versions.map((item) => (
+                <Badge key={item.version} tone={item.version === activeVersion ? 'green' : 'neutral'}>
+                  {item.version > 0 ? `v${item.version}` : '未上报'} · {item.devices} 台
+                </Badge>
+              ))}
+              {coverage.versions.length === 0 ? (
+                <span className="text-[11.5px] text-faint">还没有设备上报内容版本。</span>
+              ) : null}
+            </div>
+            {coverage.diagrams.length ? (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {coverage.diagrams.map((diagram) => {
+                  const percent =
+                    coverage.deviceCount > 0
+                      ? Math.round((diagram.devices / coverage.deviceCount) * 100)
+                      : 0
+                  return (
+                    <div key={diagram.id} className="rounded-lg border border-line px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[12px] text-ink">{diagram.title}</span>
+                        <span className="num shrink-0 text-[11px] text-muted">
+                          {diagram.devices} / {coverage.deviceCount} 台
+                        </span>
+                      </div>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-surface-3">
+                        <div
+                          className="h-full rounded-full bg-brand"
+                          style={{ width: `${percent}%` }}
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="mt-3 text-[11.5px] text-faint">当前生效版本还没有云端示意图。</p>
+            )}
+            <p className="mt-3 text-[10.5px] text-faint">
+              客户端在心跳里上报当前生效的内容版本（30–60 秒一次）；示意图按该版本的清单反推，不需要设备逐张上报。
+            </p>
+          </div>
+        </Card>
+      ) : null}
 
       {DIAGRAM_PARENTS.map((parent) => {
         const builtIn = [...toolById.values()].filter(

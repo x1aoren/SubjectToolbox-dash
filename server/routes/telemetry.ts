@@ -13,6 +13,7 @@ import {
   todayRange,
 } from '../http.js'
 import { TOOL_BY_ID } from '../catalog.js'
+import { activeContent, contentVersionDetail } from '../content-domain.js'
 
 type Row = Record<string, unknown>
 type SqlValue = string | number | null
@@ -54,6 +55,8 @@ function deviceJson(row: Row) {
     lastSeenAt,
     totalSessions: num(row.total_sessions),
     totalOpens: num(row.total_opens),
+    contentVersion: num(row.content_version),
+    contentReportedAt: (row.content_reported_at as string) ?? '',
     status: deviceStatus(lastSeenAt),
     feedbackCount: num(row.feedback_count),
     overrideCount: num(row.override_count),
@@ -142,7 +145,11 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       ).map((row) => ({ grade: row.grade || '未填写', count: num(row.n) })),
     }
 
-    return { ...paged(rows.map(deviceJson), total, page), facets }
+    return {
+      ...paged(rows.map(deviceJson), total, page),
+      facets,
+      activeContentVersion: activeContent().version,
+    }
   })
 
   app.get('/api/devices/:sn', async (request) => {
@@ -246,7 +253,33 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       occurredAt: entry.occurred_at as string,
     }))
 
-    return { device, usage, tools, recentEvents, versions, feedback, errors }
+    // 内容版本由客户端心跳上报；具体示意图按该版本的清单反推，不额外传图列表
+    const latest = activeContent()
+    const reportedDetail =
+      device.contentVersion > 0 ? contentVersionDetail(device.contentVersion) : null
+    const latestDetail = latest.version > 0 ? contentVersionDetail(latest.version) : null
+    const content = {
+      version: device.contentVersion,
+      reported: device.contentReportedAt !== '',
+      reportedAt: device.contentReportedAt,
+      latestVersion: latest.version,
+      upToDate: device.contentReportedAt !== '' && device.contentVersion >= latest.version,
+      diagrams: (reportedDetail?.diagrams ?? []).map((item) => ({
+        id: item.id,
+        parentId: item.parentId,
+        title: item.title,
+        kind: item.kind,
+      })),
+      latestDiagramCount: latestDetail?.diagrams.length ?? 0,
+      latestDiagrams: (latestDetail?.diagrams ?? []).map((item) => ({
+        id: item.id,
+        parentId: item.parentId,
+        title: item.title,
+        kind: item.kind,
+      })),
+    }
+
+    return { device, usage, tools, recentEvents, versions, feedback, errors, content }
   })
 
   /* ------------------------------ 事件流 ----------------------------- */

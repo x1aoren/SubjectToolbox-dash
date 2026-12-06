@@ -32,6 +32,7 @@ async function main(): Promise<void> {
   const migration = runMigrations()
   if (
     migration.addedReasonColumn ||
+    migration.addedDeviceContentColumns ||
     migration.droppedSchoolColumn ||
     migration.migratedOperatorUsers > 0 ||
     migration.revisionsNormalized > 0 ||
@@ -39,7 +40,14 @@ async function main(): Promise<void> {
     migration.skipped > 0
   ) {
     console.log(
-      `[migrate] 补列 ${migration.addedReasonColumn ? 'device_tool_overrides.reason' : '无'} · ` +
+      `[migrate] 补列 ${
+        [
+          migration.addedReasonColumn ? 'device_tool_overrides.reason' : '',
+          migration.addedDeviceContentColumns ? 'devices.content_version' : '',
+        ]
+          .filter(Boolean)
+          .join(' / ') || '无'
+      } · ` +
         `移除学校字段 ${migration.droppedSchoolColumn ? '是' : '否'} · ` +
         `迁移运营专员 ${migration.migratedOperatorUsers} 个 · ` +
         `修订归一化 ${migration.revisionsNormalized} 条 · 草稿归一化 ${migration.draftNormalized ? '是' : '否'} · ` +

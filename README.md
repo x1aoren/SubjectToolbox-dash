@@ -275,7 +275,7 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 | POST | `/v1/telemetry/events` | 批量事件（单次 ≤ 500 条） |
 | POST | `/v1/telemetry/errors` | 带堆栈的崩溃上报 |
 | GET | `/v1/config?version=&channel=&sn=` | 单独拉取完整生效配置 |
-| GET | `/v1/config/revision?sn=` | 前台短轮询专用：只返回当前配置修订号（变化后再拉全量，响应 <1KB） |
+| GET | `/v1/config/revision?sn=&contentVersion=` | 前台短轮询专用：返回当前配置修订号（变化后再拉全量，响应 <1KB）；顺手记录设备上报的内容版本，作为内容覆盖心跳 |
 | POST | `/v1/feedback` | 提交反馈（同设备每天 ≤ 5 条） |
 | GET | `/v1/feedback?sn=` | 按设备标识查询反馈与公开回复（最近 20 条） |
 | GET | `/v1/feedback/:id?sn=` | 查询反馈进度与公开回复 |
@@ -402,6 +402,8 @@ data/                 SQLite 数据库、上传目录与初始化 / 演示密钥
   填标题、摘要、关键词 → 发布。客户端下次同步后，这张图会出现在对应工具的列表里，带「云端」小标，可搜索、可离线打开；图片形态支持双指缩放。
 - **多文件示意图**：发布到 `content/diagrams/<学科>/<标识>/`，页面里的 `./assets/...` 相对引用照常可用；
   替换或删除时，旧目录里没被新版本引用的文件会一起从清单移除，客户端同步后连本地副本一并清理。单次发布的文件总量不要超过 8 MB（客户端单次更新上限）。
+- **设备覆盖**：客户端在 `/v1/config/revision` 心跳里带上当前生效的内容版本，后台按版本清单反推它已经拿到哪些示意图。
+  「内容更新」页显示版本分布和每张图的覆盖台数；「设备列表 / 设备详情」显示该设备的内容版本、是否最新以及当前的云端示意图清单。
 - **只管这两个工具**：其他工具（古诗词、公式等）只提供「整体替换文件」，不做增删。
 - **内容更新日志**：每次发布可填若干「新增 / 优化 / 修复」条目，客户端「设置 → 关于 → 内容日志」按时间回看。
 
@@ -413,7 +415,8 @@ data/                 SQLite 数据库、上传目录与初始化 / 演示密钥
 | GET | `/v1/content/file?path=&v=` | 单文件下载，路径必须在该版本清单内 |
 | GET | `/v1/content/changelog` | 内容版本更新日志（新 → 旧），客户端「设置 → 关于 → 内容日志」用 |
 
-`/v1/config` 与 `/v1/config/revision` 都会带上 `contentVersion`，客户端据此判断要不要拉清单，不用额外轮询。
+`/v1/config` 与 `/v1/config/revision` 都会带上 `contentVersion`，客户端据此判断要不要拉清单，不用额外轮询；
+客户端回传 `contentVersion` 后，后台落库到 `devices.content_version` / `content_reported_at`，不需要单独的内容上报接口。
 历史方案与偏差说明见 [docs/CONTENT_UPDATES.md](./docs/CONTENT_UPDATES.md)。
 
 ## 已知限制

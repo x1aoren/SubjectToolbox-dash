@@ -183,6 +183,11 @@ export function DevicesPage(): React.JSX.Element {
                     ))
                   : (data?.items ?? []).map((device) => {
                       const status = DEVICE_STATUS[device.status] ?? DEVICE_STATUS.stale!
+                      const activeContentVersion = data?.activeContentVersion ?? 0
+                      const contentBehind =
+                        device.contentVersion > 0 &&
+                        activeContentVersion > 0 &&
+                        device.contentVersion < activeContentVersion
                       return (
                         <tr
                           key={device.sn}
@@ -212,6 +217,14 @@ export function DevicesPage(): React.JSX.Element {
                           <td>
                             <span className="num text-[12px] text-ink">{device.appVersion}</span>
                             <div className="text-[10px] text-faint">{device.osVersion}</div>
+                            <div className={`text-[10px] ${contentBehind ? 'text-warn' : 'text-faint'}`}>
+                              内容 {device.contentVersion > 0 ? `v${device.contentVersion}` : '未上报'}
+                              {contentBehind
+                                ? ` · 待更新 v${activeContentVersion}`
+                                : device.contentVersion > 0
+                                  ? ' · 最新'
+                                  : ''}
+                            </div>
                           </td>
                           <td>
                             <Badge tone={device.channel === 'beta' ? 'violet' : 'neutral'}>

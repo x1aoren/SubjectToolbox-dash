@@ -284,6 +284,75 @@ export function contentChangelog(limit = 30): Array<{
   }))
 }
 
+export interface ContentCoverage {
+  /** 在册设备总数。 */
+  deviceCount: number
+  /** 至少上报过一次内容版本的设备数。 */
+  reportedDevices: number
+  latestVersion: number
+  /** 按设备上报的内容版本分布（含 0 = 未上报）。 */
+  versions: Array<{ version: number; devices: number }>
+  /** 当前生效版本里的示意图：有多少台设备的内容版本包含它。 */
+  diagrams: Array<{ id: string; title: string; parentId: string; devices: number }>
+}
+
+/**
+ * 内容版本覆盖：客户端只在心跳里上报「当前生效的内容版本」，
+ * 具体有哪些图由该版本的示意图清单反推，不额外传图 id 列表。
+ */
+export function contentCoverage(): ContentCoverage {
+  const latestVersion = activeVersion()
+  const total = db().prepare('SELECT COUNT(*) AS n FROM devices').get() as { n: number }
+  const reported = db()
+    .prepare("SELECT COUNT(*) AS n FROM devices WHERE content_reported_at <> ''")
+    .get() as { n: number }
+  const versionRows = db()
+    .prepare(
+      `SELECT content_version AS version, COUNT(*) AS n FROM devices
+        GROUP BY content_version ORDER BY content_version DESC`,
+    )
+    .all() as Array<{ version: number; n: number }>
+
+  // 每个内容版本包含哪些示意图 id（版本是快照，同一 id 可能在多个版本里出现）
+  const diagramRows = db()
+    .prepare(
+      `SELECT v.version, d.id FROM content_diagrams d
+         JOIN content_versions v ON v.id = d.version_id`,
+    )
+    .all() as Array<{ version: number; id: string }>
+  const idsByVersion = new Map<number, Set<string>>()
+  for (const row of diagramRows) {
+    const version = Number(row.version)
+    if (!idsByVersion.has(version)) idsByVersion.set(version, new Set())
+    idsByVersion.get(version)!.add(String(row.id))
+  }
+  const devicesByVersion = new Map(versionRows.map((row) => [Number(row.version), Number(row.n)]))
+
+  const devicesById = new Map<string, number>()
+  for (const [version, ids] of idsByVersion) {
+    const devices = devicesByVersion.get(version) ?? 0
+    if (!devices) continue
+    for (const id of ids) devicesById.set(id, (devicesById.get(id) ?? 0) + devices)
+  }
+
+  const latestDiagrams = latestVersion > 0 ? contentVersionDetail(latestVersion)?.diagrams ?? [] : []
+  return {
+    deviceCount: Number(total.n),
+    reportedDevices: Number(reported.n),
+    latestVersion,
+    versions: versionRows.map((row) => ({
+      version: Number(row.version),
+      devices: Number(row.n),
+    })),
+    diagrams: latestDiagrams.map((item) => ({
+      id: item.id,
+      title: item.title,
+      parentId: item.parentId,
+      devices: devicesById.get(item.id) ?? 0,
+    })),
+  }
+}
+
 /** 读一个已发布版本里的文件字节；路径必须在该版本清单内。 */
 export function readContentBlob(version: number, path: string): Buffer | null {
   const row = db()

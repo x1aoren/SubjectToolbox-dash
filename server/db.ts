@@ -95,7 +95,10 @@ CREATE TABLE IF NOT EXISTS devices (
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
   total_sessions INTEGER NOT NULL DEFAULT 0,
-  total_opens INTEGER NOT NULL DEFAULT 0
+  total_opens INTEGER NOT NULL DEFAULT 0,
+  /* 客户端最近一次上报的生效内容版本；0 表示尚未上报 */
+  content_version INTEGER NOT NULL DEFAULT 0,
+  content_reported_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_at);
 CREATE INDEX IF NOT EXISTS idx_devices_version ON devices(app_version);

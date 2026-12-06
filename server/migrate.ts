@@ -15,6 +15,7 @@ import { normalizePermissions } from './permissions.js'
 export interface MigrationResult {
   addedReasonColumn: boolean
   addedDiagramKind: boolean
+  addedDeviceContentColumns: boolean
   droppedSchoolColumn: boolean
   migratedOperatorUsers: number
   revisionsNormalized: number
@@ -40,6 +41,7 @@ export function runMigrations(): MigrationResult {
   const result: MigrationResult = {
     addedReasonColumn: false,
     addedDiagramKind: false,
+    addedDeviceContentColumns: false,
     droppedSchoolColumn: false,
     migratedOperatorUsers: 0,
     revisionsNormalized: 0,
@@ -88,6 +90,21 @@ export function runMigrations(): MigrationResult {
     }
   } catch (error) {
     console.error('[migrate] 补 content_diagrams.kind 列失败', error)
+  }
+
+  // 1b-2) devices 的内容版本上报列（1.1 的库里还没有）
+  try {
+    const columns = tableColumns('devices')
+    if (columns.length > 0 && !columns.includes('content_version')) {
+      database.exec('ALTER TABLE devices ADD COLUMN content_version INTEGER NOT NULL DEFAULT 0')
+      result.addedDeviceContentColumns = true
+    }
+    if (columns.length > 0 && !columns.includes('content_reported_at')) {
+      database.exec("ALTER TABLE devices ADD COLUMN content_reported_at TEXT NOT NULL DEFAULT ''")
+      result.addedDeviceContentColumns = true
+    }
+  } catch (error) {
+    console.error('[migrate] 补 devices 内容版本列失败', error)
   }
 
   // 1c) 移除 devices.school：后台只服务本校，不再区分学校

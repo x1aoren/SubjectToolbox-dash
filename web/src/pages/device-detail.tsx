@@ -176,6 +176,7 @@ export function DeviceDetailPage(): React.JSX.Element {
   const { device } = data
   const status = DEVICE_STATUS[device.status] ?? DEVICE_STATUS.stale!
   const totalOpens = data.tools.reduce((sum, tool) => sum + tool.opens, 0)
+  const deviceDiagramIds = new Set(data.content.diagrams.map((diagram) => diagram.id))
 
   return (
     <div className="animate-fade-in">
@@ -526,9 +527,66 @@ export function DeviceDetailPage(): React.JSX.Element {
               <KeyValue label="应用版本">
                 {device.appVersion}（code {device.versionCode}）
               </KeyValue>
+              <KeyValue label="内容版本">
+                <span className="flex items-center gap-1.5">
+                  <span className="num">
+                    {data.content.reported ? `v${data.content.version}` : '未上报'}
+                  </span>
+                  {data.content.reported ? (
+                    data.content.upToDate ? (
+                      <Badge tone="green">最新</Badge>
+                    ) : (
+                      <Badge tone="amber">最新 v{data.content.latestVersion}</Badge>
+                    )
+                  ) : null}
+                </span>
+              </KeyValue>
+              {data.content.reportedAt ? (
+                <KeyValue label="内容上报">{relativeTime(data.content.reportedAt)}</KeyValue>
+              ) : null}
               <KeyValue label="年级">{device.grade || '未填写'}</KeyValue>
               <KeyValue label="首次活跃">{formatDateTime(device.firstSeenAt)}</KeyValue>
               <KeyValue label="最近活跃">{formatDateTime(device.lastSeenAt)}</KeyValue>
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              title="云端交互示意图"
+              description={
+                data.content.reported
+                  ? `这台设备在内容 v${data.content.version}，最新版 v${data.content.latestVersion} 共 ${data.content.latestDiagramCount} 张`
+                  : '设备还没有上报内容版本'
+              }
+            />
+            <div className="px-5 pb-3 pt-2">
+              {data.content.latestDiagrams.length ? (
+                <div className="space-y-2">
+                  {data.content.latestDiagrams.map((diagram) => {
+                    const updated = deviceDiagramIds.has(diagram.id)
+                    return (
+                      <div
+                        key={diagram.id}
+                        className="flex items-start justify-between gap-2 rounded-lg border border-line px-2.5 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[12px] text-ink">{diagram.title}</div>
+                          <div className="truncate font-mono text-[10px] text-faint">
+                            {diagram.id} · {diagram.parentId}
+                          </div>
+                        </div>
+                        <Badge tone={updated ? 'green' : 'amber'}>
+                          {updated ? '已更新' : '未更新'}
+                        </Badge>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <div className="py-4 text-[12px] text-faint">
+                  当前生效版本没有云端示意图。
+                </div>
+              )}
             </div>
           </Card>
 
