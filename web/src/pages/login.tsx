@@ -141,7 +141,7 @@ export function LoginPage(): React.JSX.Element {
             ))}
           </div>
           <div className="mt-7 flex items-center justify-between text-[10.5px] text-white/30">
-            <span>© 2026 市第二中学 · 信息技术组</span>
+            <span>© 2026{meta?.orgName ? ` ${meta.orgName}` : ''}</span>
             <span>仅限校内授权使用</span>
           </div>
         </div>
