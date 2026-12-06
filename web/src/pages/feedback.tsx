@@ -490,7 +490,7 @@ export function FeedbackPage(): React.JSX.Element {
         title={feedback?.title ?? '反馈详情'}
         subtitle={
           feedback
-            ? `#${feedback.number} · ${formatDateTime(feedback.createdAt)} · ${feedback.device?.model ?? '未知设备'}`
+            ? `#${feedback.number} · ${formatDateTime(feedback.createdAt)} · ${feedback.device?.sn ?? '未知设备'}`
             : '加载中'
         }
         footer={
@@ -767,15 +767,18 @@ export function FeedbackPage(): React.JSX.Element {
               )}
 
               {feedback.device ? (
-                <div className="mt-3 flex items-center gap-2 border-t border-line/70 pt-2.5">
+                <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line/70 pt-2.5">
                   <Monitor size={12} className="text-faint" />
                   <Link
                     to={`/telemetry/devices/${encodeURIComponent(feedback.device.sn)}`}
-                    className="text-[11px] text-muted transition hover:text-brand"
+                    className="font-mono text-[11.5px] text-ink transition hover:text-brand"
+                    title="打开设备详情"
                   >
-                    {feedback.device.model || '未知设备'} · {feedback.device.grade || '未填写年级'}
+                    {feedback.device.sn}
                   </Link>
-                  <span className="ml-auto font-mono text-[9.5px] text-faint">{feedback.device.sn}</span>
+                  <span className="text-[10px] text-faint">
+                    {[feedback.device.model, feedback.device.grade].filter(Boolean).join(' · ') || '未登记型号与年级'}
+                  </span>
                 </div>
               ) : null}
             </div>

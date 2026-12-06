@@ -139,7 +139,7 @@ function FeedbackRow({
       <div className="min-w-0 flex-1">
         <div className="truncate text-[12.5px] font-medium text-ink">{item.title}</div>
         <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-faint">
-          <span>{item.deviceModel || '未知设备'}</span>
+          <span className="font-mono">{item.deviceSn || '未知设备'}</span>
           <span>·</span>
           <span>{item.grade || '未填写'}</span>
           <span>·</span>

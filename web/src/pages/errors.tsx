@@ -346,9 +346,9 @@ export function ErrorsPage(): React.JSX.Element {
                           {formatDateTime(occurrence.occurredAt)}
                         </td>
                         <td>
-                          <div className="text-[12px] text-ink">{occurrence.model || occurrence.sn}</div>
+                          <div className="font-mono text-[11.5px] text-ink">{occurrence.sn}</div>
                           <div className="text-[10px] text-faint">
-                            {occurrence.grade || '未填写年级'} · {occurrence.sn}
+                            {[occurrence.model, occurrence.grade].filter(Boolean).join(' · ') || '未登记型号与年级'}
                           </div>
                         </td>
                         <td className="num text-[11.5px] text-muted">{occurrence.appVersion}</td>

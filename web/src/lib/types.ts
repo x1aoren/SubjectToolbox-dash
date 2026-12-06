@@ -144,7 +144,7 @@ export interface Overview {
     priority: string
     createdAt: string
     appVersion: string
-    deviceModel: string
+    deviceSn: string
     grade: string
   }>
   activity: Array<{

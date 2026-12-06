@@ -194,9 +194,18 @@ export function DeviceDetailPage(): React.JSX.Element {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-[21px] font-semibold tracking-[-0.02em] text-ink">
-                {device.manufacturer} {device.model}
+              <h1 className="font-mono text-[19px] font-semibold tracking-[-0.01em] text-ink">
+                {device.sn}
               </h1>
+              <button
+                type="button"
+                aria-label="复制设备 SN"
+                title="复制设备 SN"
+                onClick={() => void navigator.clipboard.writeText(device.sn)}
+                className="rounded p-0.5 text-faint transition hover:text-ink"
+              >
+                <Copy size={12} />
+              </button>
               <Badge tone={status.tone} dot>
                 {status.label}
               </Badge>
@@ -204,17 +213,11 @@ export function DeviceDetailPage(): React.JSX.Element {
                 {CHANNEL_LABELS[device.channel] ?? device.channel}
               </Badge>
             </div>
-            <div className="mt-1 flex items-center gap-2">
-              <code className="font-mono text-[11px] text-faint">{device.sn}</code>
-              <button
-                type="button"
-                aria-label="复制设备 SN"
-                onClick={() => void navigator.clipboard.writeText(device.sn)}
-                className="rounded p-0.5 text-faint transition hover:text-ink"
-              >
-                <Copy size={12} />
-              </button>
-              <span className="text-[11px] text-faint">· {device.grade || '未填写年级'}</span>
+            <div className="mt-1 flex items-center gap-2 text-[11px] text-faint">
+              <span>
+                {[device.manufacturer, device.model].filter(Boolean).join(' ') || '未登记型号'}
+              </span>
+              <span>· {device.grade || '未填写年级'}</span>
             </div>
           </div>
         </div>

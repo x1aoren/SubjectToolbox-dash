@@ -194,10 +194,15 @@ export function DevicesPage(): React.JSX.Element {
                                 <Tablet size={15} strokeWidth={1.7} />
                               </span>
                               <div className="min-w-0">
-                                <div className="truncate text-[12.5px] font-medium text-ink">
-                                  {device.manufacturer} {device.model}
+                                <div className="truncate font-mono text-[12.5px] font-medium text-ink">
+                                  {device.sn}
                                 </div>
-                                <div className="flex items-center gap-1.5"><span className="font-mono text-[10.5px] text-faint">{device.sn}</span>{device.overrideCount > 0 ? <span className="rounded bg-warn-soft px-1 text-[9px] text-warn">{device.overrideCount} 项单独控制</span> : null}</div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-[10.5px] text-faint">
+                                    {[device.manufacturer, device.model].filter(Boolean).join(' ') || '未登记型号'}
+                                  </span>
+                                  {device.overrideCount > 0 ? <span className="rounded bg-warn-soft px-1 text-[9px] text-warn">{device.overrideCount} 项单独控制</span> : null}
+                                </div>
                               </div>
                             </div>
                           </td>

@@ -291,7 +291,7 @@ export async function overviewRoutes(app: FastifyInstance): Promise<void> {
 
     const recentFeedback = many(
       `SELECT f.id, f.type, f.title, f.status, f.priority, f.created_at, f.app_version,
-              d.model, d.grade
+              f.sn, d.grade
        FROM feedback f LEFT JOIN devices d ON d.sn = f.sn
        ORDER BY f.created_at DESC LIMIT 6`,
     ).map((row) => ({
@@ -302,7 +302,7 @@ export async function overviewRoutes(app: FastifyInstance): Promise<void> {
       priority: row.priority as string,
       createdAt: row.created_at as string,
       appVersion: (row.app_version as string) ?? '',
-      deviceModel: (row.model as string) ?? '',
+      deviceSn: (row.sn as string) ?? '',
       grade: (row.grade as string) ?? '',
     }))
 
