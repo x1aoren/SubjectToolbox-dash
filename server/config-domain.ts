@@ -1,5 +1,10 @@
 import { fail } from './http.js'
-import { TOOLS, TOOL_BY_ID } from './catalog.js'
+import { TOOLS, type Tool } from './catalog.js'
+import {
+  DYNAMIC_DIAGRAM_TOOL_PREFIX,
+  allManagedDiagramToolIds,
+  managedDiagramTools,
+} from './content-domain.js'
 
 /* ------------------------------------------------------------------ */
 /* 远程配置的数据结构                                                   */
@@ -82,6 +87,11 @@ function channels(value: unknown): string[] {
   return filtered.length > 0 ? Array.from(new Set(filtered)) : ['stable']
 }
 
+/** 工具目录：APK 里写死的工具 + 当前内容版本里的云端示意图。 */
+function catalogTools(): Tool[] {
+  return [...TOOLS, ...managedDiagramTools()]
+}
+
 /** 目录里存在但配置里缺失的工具，统一补这一份默认条目。 */
 export function defaultToolConfig(toolId: string): ToolConfig {
   return {
@@ -107,13 +117,21 @@ export function validateConfig(input: unknown): RemoteConfig {
   if (!Array.isArray(input.announcements)) fail(400, 'invalid_config', 'announcements 必须是数组')
   if (!Array.isArray(input.features)) fail(400, 'invalid_config', 'features 必须是数组')
 
+  const catalog = catalogTools()
+  const knownToolIds = new Set(catalog.map((tool) => tool.id))
+  // 历史上发布过的云端示意图也要放行：内容下架后配置里可能还留着它的条目，
+  // 严格按当前目录校验会让整份配置回落成默认值。只在遇到陌生 id 时才查历史表。
+  let historicalToolIds: Set<string> | null = null
   const providedTools = new Map<string, ToolConfig>()
   input.tools.forEach((entry, index) => {
     if (!isRecord(entry)) fail(400, 'invalid_config', `tools[${index}] 不是对象`)
     const toolId = str(entry.toolId)
     if (!toolId) fail(400, 'invalid_config', `tools[${index}] 缺少 toolId`)
-    if (!TOOL_BY_ID.has(toolId)) {
-      fail(400, 'invalid_config', `未知工具：${toolId}（必须与 STB 注册表一致）`)
+    if (!knownToolIds.has(toolId) && !toolId.startsWith(DYNAMIC_DIAGRAM_TOOL_PREFIX)) {
+      historicalToolIds ??= allManagedDiagramToolIds()
+      if (!historicalToolIds.has(toolId)) {
+        fail(400, 'invalid_config', `未知工具：${toolId}（必须与 STB 注册表或云端示意图一致）`)
+      }
     }
     if (providedTools.has(toolId)) fail(400, 'invalid_config', 'tools 里有重复的 toolId')
     providedTools.set(toolId, {
@@ -125,8 +143,8 @@ export function validateConfig(input: unknown): RemoteConfig {
     })
   })
   // 目录里存在但配置里缺失的工具按目录顺序自动补默认条目（不再报 400）。
-  // 返回顺序 = 目录顺序（主工具 11 + 子工具/功能入口 3）。
-  const tools: ToolConfig[] = TOOLS.map(
+  // 返回顺序 = 固定目录 + 当前内容版本里的云端示意图。
+  const tools: ToolConfig[] = catalog.map(
     (tool) => providedTools.get(tool.id) ?? defaultToolConfig(tool.id),
   )
 
@@ -268,15 +286,16 @@ export function diffConfig(
 
   const publishedTools = new Map(published.tools.map((tool) => [tool.toolId, tool]))
   const draftTools = new Map(draft.tools.map((tool) => [tool.toolId, tool]))
+  const titleById = new Map(catalogTools().map((tool) => [tool.id, tool.title]))
   const toolTouched: string[] = []
   for (const [toolId, tool] of draftTools) {
     const previous = publishedTools.get(toolId)
     if (!previous || !arraysEqual(previous, tool)) {
-      toolTouched.push(TOOL_BY_ID.get(toolId)?.title ?? toolId)
+      toolTouched.push(titleById.get(toolId) ?? toolId)
     }
   }
   for (const toolId of publishedTools.keys()) {
-    if (!draftTools.has(toolId)) toolTouched.push(TOOL_BY_ID.get(toolId)?.title ?? toolId)
+    if (!draftTools.has(toolId)) toolTouched.push(titleById.get(toolId) ?? toolId)
   }
   if (toolTouched.length > 0) {
     changes.push({
@@ -499,7 +518,7 @@ export function parseStoredConfig(json: string): RemoteConfig {
       },
       content: { version: '1', notes: '' },
       // 兜底配置与正常配置使用同一份默认工具条目
-      tools: TOOLS.map((tool) => defaultToolConfig(tool.id)),
+      tools: catalogTools().map((tool) => defaultToolConfig(tool.id)),
       announcements: [],
       features: [],
     })

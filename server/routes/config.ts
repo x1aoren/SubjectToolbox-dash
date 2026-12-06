@@ -3,15 +3,21 @@ import { requirePermission } from '../auth.js'
 import { db, nowIso, setSetting } from '../db.js'
 import { audit, clampText, fail } from '../http.js'
 import {
+  defaultToolConfig,
   diffConfig,
   effectiveConfig,
   parseStoredConfig,
   validateConfig,
   type RemoteConfig,
 } from '../config-domain.js'
-import { TOOLS, TOOL_BY_ID } from '../catalog.js'
+import { TOOLS } from '../catalog.js'
 import { clampReason, clearOverrides, overrideMap, overrideRows, setOverride } from '../overrides.js'
-import { activeContent } from '../content-domain.js'
+import {
+  DYNAMIC_DIAGRAM_TOOL_PREFIX,
+  activeContent,
+  allManagedDiagramToolIds,
+  managedDiagramTools,
+} from '../content-domain.js'
 
 type Row = Record<string, unknown>
 
@@ -102,8 +108,9 @@ function overridePayload(sn: string) {
   const rows = overrideRows(sn)
   const rowMap = new Map(rows.map((row) => [row.toolId, row]))
   const globalReasonById = new Map(config.tools.map((tool) => [tool.toolId, tool.disabledReason]))
-  const tools = TOOLS.map((tool) => {
-    const state = base.tools[tool.id]!
+  // 工具目录 + 云端示意图：设备级开关也要能单独控制每张图
+  const tools = [...TOOLS, ...managedDiagramTools()].map((tool) => {
+    const state = base.tools[tool.id] ?? defaultToolConfig(tool.id)
     const row = rowMap.get(tool.id)
     return {
       toolId: tool.id,
@@ -293,7 +300,9 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
       context: { version, channel, sn },
       config: effective,
       deviceOverrides: overrides.size,
-      toolTitles: Object.fromEntries([...TOOL_BY_ID].map(([id, tool]) => [id, tool.title])),
+      toolTitles: Object.fromEntries(
+        [...TOOLS, ...managedDiagramTools()].map((tool) => [tool.id, tool.title]),
+      ),
     }
   })
   /* ------------------------- 单设备功能开关 ------------------------- */
@@ -316,8 +325,17 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
       note?: string
       reason?: string
     }
-    const toolId = clampText(body.toolId, 80)
-    if (!TOOL_BY_ID.has(toolId)) fail(400, 'unknown_tool', '未知工具')
+    // 云端示意图的开关 id 是 content.diagram.<图 id>，比固定工具 id 长一些
+    const toolId = clampText(body.toolId, 120)
+    const catalogTools = [...TOOLS, ...managedDiagramTools()]
+    const knownToolIds = new Set(catalogTools.map((tool) => tool.id))
+    if (
+      !knownToolIds.has(toolId) &&
+      !toolId.startsWith(DYNAMIC_DIAGRAM_TOOL_PREFIX) &&
+      !allManagedDiagramToolIds().has(toolId)
+    ) {
+      fail(400, 'unknown_tool', '未知工具')
+    }
     const enabled =
       body.enabled === null || body.enabled === undefined ? null : Boolean(body.enabled)
     const note = clampText(body.note, 200)
@@ -331,7 +349,7 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
       userId: user.id,
       userName: user.displayName,
     })
-    const title = TOOL_BY_ID.get(toolId)?.title ?? toolId
+    const title = catalogTools.find((tool) => tool.id === toolId)?.title ?? toolId
     audit(
       request,
       user,

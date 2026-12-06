@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -247,6 +248,8 @@ interface CatalogContextValue {
   catalog: Catalog | null
   toolById: Map<string, Catalog['tools'][number]>
   subjectById: Map<string, Catalog['subjects'][number]>
+  /** 重新拉取目录：内容页发布了新示意图后，工具开关页需要看到新的动态条目 */
+  reloadCatalog: () => void
 }
 
 const CatalogContext = createContext<CatalogContextValue | null>(null)
@@ -254,22 +257,24 @@ const CatalogContext = createContext<CatalogContextValue | null>(null)
 export function CatalogProvider({ children }: { children: ReactNode }): React.JSX.Element {
   const { user } = useAuth()
   const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const requestId = useRef(0)
 
-  useEffect(() => {
+  const reloadCatalog = useCallback(() => {
+    const current = ++requestId.current
     if (!user) {
       setCatalog(null)
       return
     }
-    let active = true
     api<Catalog>('/api/catalog')
       .then((value) => {
-        if (active) setCatalog(value)
+        if (current === requestId.current) setCatalog(value)
       })
       .catch(() => undefined)
-    return () => {
-      active = false
-    }
   }, [user])
+
+  useEffect(() => {
+    reloadCatalog()
+  }, [reloadCatalog])
 
   const toolById = useMemo(
     () => new Map((catalog?.tools ?? []).map((tool) => [tool.id, tool])),
@@ -281,8 +286,8 @@ export function CatalogProvider({ children }: { children: ReactNode }): React.JS
   )
 
   const value = useMemo(
-    () => ({ catalog, toolById, subjectById }),
-    [catalog, toolById, subjectById],
+    () => ({ catalog, toolById, subjectById, reloadCatalog }),
+    [catalog, toolById, subjectById, reloadCatalog],
   )
   return <CatalogContext.Provider value={value}>{children}</CatalogContext.Provider>
 }

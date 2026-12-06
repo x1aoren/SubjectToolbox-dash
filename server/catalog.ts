@@ -79,6 +79,8 @@ export interface Tool {
   kind?: ToolKind
   /** 子工具/功能入口归属的主工具 id，缺省为 `null` */
   parentId?: string | null
+  /** 由云端内容动态生成（示意图），不是 APK 里写死的工具 */
+  dynamic?: boolean
 }
 
 export const TOOLS: Tool[] = [

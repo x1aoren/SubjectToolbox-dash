@@ -6,6 +6,7 @@ import { IS_PRODUCTION } from '../env.js'
 import { audit, clampText, fail } from '../http.js'
 import { seedDatabase } from '../seed.js'
 import { TOOLS, TOOL_BY_ID, RELEASES, SUBJECTS, CHANNELS } from '../catalog.js'
+import { managedDiagramTools } from '../content-domain.js'
 
 type Row = Record<string, unknown>
 type SqlValue = string | number | null
@@ -182,7 +183,8 @@ export async function systemRoutes(app: FastifyInstance): Promise<void> {
     requireUser(request)
     return {
       subjects: SUBJECTS,
-      tools: TOOLS,
+      // 云端示意图也会进入工具开关，控制台需要它们的标题、学科与父级
+      tools: [...TOOLS, ...managedDiagramTools()],
       releases: RELEASES.map((release) => ({
         versionName: release.versionName,
         versionCode: release.versionCode,

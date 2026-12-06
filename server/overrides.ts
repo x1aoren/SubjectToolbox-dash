@@ -1,6 +1,7 @@
 import { db, nowIso } from './db.js'
 import { TOOL_BY_ID } from './catalog.js'
 import { DISABLED_REASON_MAX } from './config-domain.js'
+import { DYNAMIC_DIAGRAM_TOOL_PREFIX, allManagedDiagramToolIds } from './content-domain.js'
 
 export interface DeviceOverride {
   toolId: string
@@ -61,7 +62,12 @@ export function setOverride(input: {
   userId: string
   userName: string
 }): void {
-  if (!TOOL_BY_ID.has(input.toolId)) {
+  // 固定工具与云端示意图都可以单独控制；历史上出现过的图 id 也放行
+  if (
+    !TOOL_BY_ID.has(input.toolId) &&
+    !input.toolId.startsWith(DYNAMIC_DIAGRAM_TOOL_PREFIX) &&
+    !allManagedDiagramToolIds().has(input.toolId)
+  ) {
     throw new Error('未知工具')
   }
   if (input.enabled === null) {

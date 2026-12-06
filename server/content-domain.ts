@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DATA_DIR, db, nowIso, tx } from './db.js'
 import { fail } from './http.js'
-import { TOOL_BY_ID } from './catalog.js'
+import { TOOL_BY_ID, type Tool } from './catalog.js'
 
 /** 内容文件的类型；sqlite 不进自动通道，见 publish 的说明。asset 是示意图目录里的 js / css / 字体等依赖。 */
 export type ContentKind = 'json' | 'html' | 'sqlite' | 'asset'
@@ -135,6 +135,76 @@ export function activeContent(): { version: number; notes: string } {
 
 export function activeContentVersion(): number {
   return activeVersion()
+}
+
+/**
+ * 内置示意图的固定管控 id：只有这两张在 APK 里单独注册过。
+ * 云端用相同 id 覆盖它们时要沿用固定 id，避免多出一个管不到卡片的开关。
+ */
+const BUILT_IN_MANAGED_DIAGRAM_IDS: Record<string, string> = {
+  'cell-division': 'biology.diagram.cell-division',
+  'earth-motion': 'geography.diagram.earth-rotation',
+}
+
+/** 云端示意图自动生成的开关 id 前缀，客户端 mergeDiagrams 用同一套规则。 */
+export const DYNAMIC_DIAGRAM_TOOL_PREFIX = 'content.diagram.'
+
+/**
+ * 云端示意图的管控 id：显式 managedId 优先；覆盖内置图沿用固定 id；
+ * 其余用 `content.diagram.<图 id>`。
+ */
+export function managedDiagramToolId(diagramId: string, managedId?: string): string {
+  const explicit = (managedId ?? '').trim()
+  if (explicit) return explicit
+  return BUILT_IN_MANAGED_DIAGRAM_IDS[diagramId] ??
+    `${DYNAMIC_DIAGRAM_TOOL_PREFIX}${diagramId}`
+}
+
+/** 当前生效内容版本里的云端示意图，转换成工具开关可用的目录条目。 */
+export function managedDiagramTools(version = activeVersion()): Tool[] {
+  if (version <= 0) return []
+  const rows = db()
+    .prepare(
+      `SELECT d.id, d.parent_id, d.title, d.summary, d.glyph, d.managed_id
+         FROM content_diagrams d
+         JOIN content_versions v ON v.id = d.version_id
+        WHERE v.version = ?
+        ORDER BY d.sort_order, d.id`,
+    )
+    .all(version) as Array<Record<string, unknown>>
+  const seen = new Set<string>()
+  const tools: Tool[] = []
+  for (const row of rows) {
+    const id = managedDiagramToolId(String(row.id), String(row.managed_id ?? ''))
+    // 与固定目录重名（例如覆盖内置的细胞分裂图）时沿用原来的开关，不重复建条目
+    if (TOOL_BY_ID.has(id) || seen.has(id)) continue
+    seen.add(id)
+    const parentId = String(row.parent_id ?? '')
+    const parent = TOOL_BY_ID.get(parentId)
+    tools.push({
+      id,
+      subjectId: parent?.subjectId ?? 'other',
+      title: String(row.title ?? id),
+      summary: String(row.summary ?? ''),
+      glyph: String(row.glyph ?? '图') || '图',
+      icon: parent?.icon ?? 'library',
+      weight: 0,
+      kind: 'diagram',
+      parentId,
+      dynamic: true,
+    })
+  }
+  return tools
+}
+
+/** 历史上出现过的全部云端示意图管控 id（配置里可能还留着已下架图的条目）。 */
+export function allManagedDiagramToolIds(): Set<string> {
+  const rows = db()
+    .prepare('SELECT id, managed_id FROM content_diagrams')
+    .all() as Array<Record<string, unknown>>
+  return new Set(
+    rows.map((row) => managedDiagramToolId(String(row.id), String(row.managed_id ?? ''))),
+  )
 }
 
 export function listContentVersions(): ContentVersionSummary[] {
@@ -517,7 +587,8 @@ export function publishContentVersion(
       tag: item.tag?.trim() ?? '',
       path,
       keywords: item.keywords ?? [],
-      managedId: item.managedId?.trim() ?? '',
+      // 每个云端图都要有一个稳定的开关 id，后台工具开关才能单独控制它
+      managedId: managedDiagramToolId(item.id.trim(), item.managedId),
       kind: diagramKindOf(path, item.kind),
       sortOrder: 0,
     }

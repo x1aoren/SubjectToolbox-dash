@@ -51,6 +51,8 @@ export interface ToolMeta {
   kind?: ToolKind
   /** 子工具所属的父工具 id；主工具为 null */
   parentId?: string | null
+  /** 由云端内容动态生成的示意图条目 */
+  dynamic?: boolean
 }
 
 export interface ReleaseMeta {

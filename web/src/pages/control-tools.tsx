@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { CornerDownRight, Power, Rocket, Save, Undo2 } from 'lucide-react'
 import { useAuth, useCatalog, useToast } from '../lib/app-context'
 import { useDraftConfig } from '../lib/use-draft'
@@ -24,12 +24,17 @@ import {
 
 export function ControlToolsPage(): React.JSX.Element {
   const { can } = useAuth()
-  const { toolById } = useCatalog()
+  const { toolById, reloadCatalog } = useCatalog()
   const { toast } = useToast()
   const { payload, draft, setDraft, dirty, saving, save, reset, reload, loading } = useDraftConfig()
   const [publishOpen, setPublishOpen] = useState(false)
   const canEdit = can('config.edit')
   const canPublish = can('config.publish')
+
+  // 内容页刚发布的示意图要立刻出现在开关列表里，挂载时重新拉一次目录
+  useEffect(() => {
+    reloadCatalog()
+  }, [reloadCatalog])
 
   if (!draft) {
     return (
@@ -201,6 +206,11 @@ export function ControlToolsPage(): React.JSX.Element {
                             {meta?.kind && meta.kind !== 'tool' ? (
                               <Badge tone={kindMeta.tone} className="shrink-0">
                                 {kindMeta.label}
+                              </Badge>
+                            ) : null}
+                            {meta?.dynamic ? (
+                              <Badge tone="blue" className="shrink-0">
+                                云端
                               </Badge>
                             ) : null}
                             {childCount > 0 ? (

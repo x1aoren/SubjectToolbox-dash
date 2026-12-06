@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ChevronLeft,
@@ -46,7 +46,7 @@ export function DeviceDetailPage(): React.JSX.Element {
   const { sn = '' } = useParams()
   const navigate = useNavigate()
   const { can } = useAuth()
-  const { toolById } = useCatalog()
+  const { toolById, reloadCatalog } = useCatalog()
   const { toast } = useToast()
   const [updatingTool, setUpdatingTool] = useState<string | null>(null)
   const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>({})
@@ -67,6 +67,11 @@ export function DeviceDetailPage(): React.JSX.Element {
   )
 
   const canEdit = can('device.control')
+
+  // 云端示意图也会出现在单设备开关里，进页面时刷新目录拿到最新标题与父级
+  useEffect(() => {
+    reloadCatalog()
+  }, [reloadCatalog])
 
   const setToolOverride = async (tool: DeviceOverrideTool, enabled: boolean | null): Promise<void> => {
     setUpdatingTool(tool.toolId)
