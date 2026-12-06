@@ -702,7 +702,7 @@ export interface PurgeResponse {
 /* 内容版本（1.1 起：JSON / HTML 云端更新，不再灰度）                   */
 /* ------------------------------------------------------------------ */
 
-export type ContentKind = 'json' | 'html' | 'sqlite'
+export type ContentKind = 'json' | 'html' | 'sqlite' | 'asset'
 
 export interface ContentFile {
   path: string

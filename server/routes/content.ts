@@ -65,7 +65,10 @@ export async function contentRoutes(app: FastifyInstance): Promise<void> {
       const contentBase64 = typeof item.contentBase64 === 'string' ? item.contentBase64 : ''
       if (!path) fail(400, 'invalid_files', `files[${index}] 缺少路径`)
       if (!contentBase64) fail(400, 'invalid_files', `files[${index}] 缺少内容`)
-      const kind = item.kind === 'html' || item.kind === 'sqlite' ? item.kind : undefined
+      const kind =
+        item.kind === 'html' || item.kind === 'sqlite' || item.kind === 'asset'
+          ? item.kind
+          : undefined
       return { path, kind, contentBase64 }
     })
 

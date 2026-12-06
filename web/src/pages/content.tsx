@@ -46,13 +46,20 @@ interface PendingFile {
   ext: string
 }
 
-/** 正在编辑的示意图：比服务端多一个「本次要上传的文件」。 */
+/** 示意图要上传的一个文件；[path] 是发布后的完整内容路径。 */
+interface PendingBundleFile extends PendingFile {
+  relative: string
+  path: string
+}
+
+/** 正在编辑的示意图：比服务端多出本次要上传的文件。 */
 interface DraftDiagram extends ContentDiagram {
-  file?: PendingFile
+  /** 单文件示意图只有一条；选整个目录时是目录下的全部文件。 */
+  files?: PendingBundleFile[]
   /** 新增（服务端还不存在这个 id）。 */
   isNew?: boolean
-  /** 换了文件类型导致路径变化时，记下旧路径，发布时一并从清单里移除。 */
-  previousPath?: string
+  /** 按目录发布，入口在 `<id>/` 下。 */
+  bundled?: boolean
 }
 
 interface DraftChange {
@@ -96,6 +103,28 @@ function toBase64(buffer: ArrayBuffer): string {
 function pathFor(parentId: string, id: string, ext: string): string {
   const subject = parentId.split('.')[0] ?? 'biology'
   return `content/diagrams/${subject}/${id}.${ext || 'html'}`
+}
+
+/** 多文件示意图的目录：入口固定是这个目录下的 HTML。 */
+function bundleRootFor(parentId: string, id: string): string {
+  const subject = parentId.split('.')[0] ?? 'biology'
+  return `content/diagrams/${subject}/${id}`
+}
+
+/** 服务端 normalizePath 只放行这些字符，选完文件先在这里挡一次。 */
+const CONTENT_SEGMENT = /^[A-Za-z0-9._-]+$/
+
+function isUnsafeRelative(relative: string): boolean {
+  // 以点开头的段客户端会直接丢掉（保留给 .staging / .state.json），这里提前挡住
+  return relative
+    .split('/')
+    .some((part) => part === '' || part.startsWith('.') || !CONTENT_SEGMENT.test(part))
+}
+
+/** 目录里的入口：优先根层 index.html，否则取第一个 HTML（仅用于预览）。 */
+function entryOf(files: Array<{ relative: string }>): string {
+  const html = files.filter((file) => /\.html?$/i.test(file.relative))
+  return (html.find((file) => file.relative === 'index.html') ?? html[0])?.relative ?? ''
 }
 
 export function ContentPage(): React.JSX.Element {
@@ -147,7 +176,9 @@ export function ContentPage(): React.JSX.Element {
   )
 
   const pendingCount =
-    draft.filter((item) => item.isNew || item.file).length + removedIds.length + (replacing ? 1 : 0)
+    draft.filter((item) => item.isNew || (item.files?.length ?? 0) > 0).length +
+    removedIds.length +
+    (replacing ? 1 : 0)
   const dirty = pendingCount > 0
 
   const openDetail = async (version: number): Promise<void> => {
@@ -277,8 +308,8 @@ export function ContentPage(): React.JSX.Element {
                   title={item.title}
                   summary={item.summary}
                   kind={item.kind}
-                  tag={item.isNew ? '待新增' : item.file ? '待更新' : '云端'}
-                  tone={item.isNew || item.file ? 'amber' : 'blue'}
+                  tag={item.isNew ? '待新增' : item.files?.length ? '待更新' : '云端'}
+                  tone={item.isNew || item.files?.length ? 'amber' : 'blue'}
                   note={item.path || '发布时自动生成路径'}
                   actions={
                     canPublish ? (
@@ -482,25 +513,47 @@ export function ContentPage(): React.JSX.Element {
         nextVersion={Math.max(0, ...(data?.versions.map((item) => item.version) ?? [0])) + 1}
         summary={{
           added: draft.filter((item) => item.isNew).length,
-          changed: draft.filter((item) => !item.isNew && item.file).length,
+          changed: draft.filter((item) => !item.isNew && (item.files?.length ?? 0) > 0).length,
           removed: removedIds.length,
           replaced: replacing ? 1 : 0,
+          bytes: draft.reduce(
+            (sum, item) => sum + (item.files ?? []).reduce((at, file) => at + file.bytes, 0),
+            replacing?.file.bytes ?? 0,
+          ),
         }}
         onPublish={async ({ notes, minAppVersionCode, changes }) => {
-          const uploads = draft
-            .filter((item) => item.file)
-            .map((item) => ({
-              path: item.path,
-              kind: 'html' as const,
-              contentBase64: item.file!.base64,
-            }))
+          const uploads = draft.flatMap((item) =>
+            (item.files ?? []).map((file) => ({
+              path: file.path,
+              contentBase64: file.base64,
+            })),
+          )
           if (replacing) {
             uploads.push({
               path: replacing.path,
-              kind: 'html' as const,
               contentBase64: replacing.file.base64,
             })
           }
+          const uploadPaths = new Set(uploads.map((file) => file.path))
+          // 换目录或换扩展名后，旧入口和旧 hash 资源都要一起下架，否则会一直留在后续清单里
+          const stale = new Set<string>()
+          const collectOld = (old: ContentDiagram): void => {
+            const dir = old.path.endsWith('/index.html')
+              ? old.path.slice(0, old.path.lastIndexOf('/'))
+              : ''
+            for (const file of files) {
+              const hit = file.path === old.path || (dir !== '' && file.path.startsWith(`${dir}/`))
+              if (hit && !uploadPaths.has(file.path)) stale.add(file.path)
+            }
+          }
+          draft.filter((item) => (item.files?.length ?? 0) > 0).forEach((item) => {
+            const old = original.find((entry) => entry.id === item.id)
+            if (old) collectOld(old)
+          })
+          removedIds.forEach((id) => {
+            const old = original.find((entry) => entry.id === id)
+            if (old) collectOld(old)
+          })
           const response = await post<{ version: number }>('/api/content/publish', {
             notes,
             minAppVersionCode: Number(minAppVersionCode) || 0,
@@ -517,9 +570,7 @@ export function ContentPage(): React.JSX.Element {
               managedId: item.managedId,
               kind: item.kind,
             })),
-            removePaths: draft
-              .map((item) => item.previousPath)
-              .filter((path): path is string => Boolean(path)),
+            removePaths: [...stale],
             removeDiagramIds: removedIds,
             changes,
           })
@@ -678,10 +729,12 @@ function DiagramEditor({
 }): React.JSX.Element | null {
   const [form, setForm] = useState<DraftDiagram | null>(value)
   const [keywordText, setKeywordText] = useState('')
+  const [pickError, setPickError] = useState('')
 
   useEffect(() => {
     setForm(value)
     setKeywordText(value?.keywords.join('、') ?? '')
+    setPickError('')
   }, [value])
 
   if (!form) return null
@@ -689,19 +742,82 @@ function DiagramEditor({
   const patch = (next: Partial<DraftDiagram>): void =>
     setForm((current) => ({ ...(current as DraftDiagram), ...next }))
 
-  const pick = async (picked: File | null): Promise<void> => {
-    if (!picked) return
-    const buffer = await picked.arrayBuffer()
-    const ext = extensionOf(picked.name)
+  /**
+   * 一次读入一批文件。[bundled] 表示选了整个目录，发布时保留相对路径；
+   * 多选但没选目录时也按平铺的目录发布，避免只取第一个文件。
+   */
+  const pick = async (picked: FileList | null, bundled: boolean): Promise<void> => {
+    if (!picked?.length) return
+    setPickError('')
+    const list = Array.from(picked)
+      .map((file) => {
+        const relative = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
+        return { file, relative: relative.replace(/\\/g, '/') }
+      })
+      // 系统垃圾文件和隐藏文件不进发布清单（客户端也会丢掉以点开头的路径）
+      .filter(
+        (item) =>
+          !item.relative
+            .split('/')
+            .some((part) => part === '__MACOSX' || part.startsWith('.')),
+      )
+    if (!list.length) return
+    // 选目录时 webkitRelativePath 会带上顶层目录名，去掉它，内容直接落在 <id>/ 下
+    const top = list.every((item) => item.relative.includes('/'))
+      ? `${list[0].relative.split('/')[0]}/`
+      : ''
+    const relatives = list.map((item) =>
+      top && item.relative.startsWith(top) ? item.relative.slice(top.length) : item.relative,
+    )
+    const unsafe = relatives.find((relative) => isUnsafeRelative(relative))
+    if (unsafe) {
+      setPickError(`文件名只能包含字母、数字和 . _ -：${unsafe}`)
+      return
+    }
+    if (new Set(relatives).size !== relatives.length) {
+      setPickError('选中的文件有重名，请按目录选择')
+      return
+    }
+    const files = await Promise.all(
+      list.map(async (item, index) => {
+        const buffer = await item.file.arrayBuffer()
+        return {
+          relative: relatives[index],
+          path: '',
+          base64: toBase64(buffer),
+          bytes: item.file.size,
+          ext: extensionOf(item.file.name),
+        }
+      }),
+    )
+    const asBundle = bundled || files.length > 1
+    // 目录发布以 index.html 为固定入口：服务端删除旧图时按 <id>/ 整目录清理
+    if (asBundle && !files.some((file) => file.relative === 'index.html')) {
+      setPickError('目录根层需要有 index.html 作为入口')
+      return
+    }
     patch({
-      file: { base64: toBase64(buffer), bytes: picked.size, ext },
-      kind: isImageName(picked.name) ? 'image' : 'html',
+      files,
+      bundled: asBundle,
+      kind: !asBundle && isImageName(files[0].relative) ? 'image' : 'html',
     })
   }
 
-  const subject = form.parentId.split('.')[0] ?? 'biology'
-  const needsFile = Boolean(form.isNew) && !form.file
-  const invalid = !form.id.trim() || !form.title.trim() || needsFile
+  const picked = form.files ?? []
+  const bundle = Boolean(form.bundled) && picked.length > 0
+  const previewPath = bundle
+    ? `${bundleRootFor(form.parentId, form.id.trim() || '<标识>')}/${entryOf(picked) || 'index.html'}`
+    : picked.length === 1
+      ? pathFor(form.parentId, form.id.trim() || '<标识>', picked[0].ext || 'html')
+      : form.path
+  const pickedBytes = picked.reduce((sum, file) => sum + file.bytes, 0)
+  const needsFile = Boolean(form.isNew) && picked.length === 0
+  const invalid =
+    !form.id.trim() ||
+    !form.title.trim() ||
+    needsFile ||
+    (bundle && !entryOf(picked)) ||
+    pickError !== ''
 
   return (
     <Modal
@@ -728,17 +844,23 @@ function DiagramEditor({
                 .map((word) => word.trim())
                 .filter(Boolean)
                 .slice(0, 20)
-              const ext = form.file?.ext || extensionOf(form.path) || 'html'
-              // 换了文件类型（html ↔ 图片）时路径要跟着扩展名走，旧路径发布时一并移除
-              const path =
-                form.isNew || !form.path
-                  ? pathFor(form.parentId, form.id.trim(), ext)
-                  : extensionOf(form.path) === ext
-                    ? form.path
-                    : pathFor(form.parentId, form.id.trim(), ext)
-              const previousPath =
-                !form.isNew && form.path && form.path !== path ? form.path : undefined
-              onSave({ ...form, keywords, path, previousPath })
+              const id = form.id.trim()
+              let path = form.path
+              let files: PendingBundleFile[] = []
+              if (picked.length > 0) {
+                if (bundle) {
+                  // 多文件：整个目录按原结构发布，入口取 index.html 或第一个 HTML
+                  const root = bundleRootFor(form.parentId, id)
+                  path = `${root}/${entryOf(picked)}`
+                  files = picked.map((file) => ({ ...file, path: `${root}/${file.relative}` }))
+                } else {
+                  // 单文件仍保持 <标识>.<扩展名> 的老路径，图片也走这里
+                  const ext = picked[0].ext || extensionOf(picked[0].relative) || 'html'
+                  path = pathFor(form.parentId, id, ext)
+                  files = [{ ...picked[0], path }]
+                }
+              }
+              onSave({ ...form, keywords, path, files: files.length ? files : undefined })
             }}
           >
             确定
@@ -804,32 +926,63 @@ function DiagramEditor({
         </Field>
         <Field
           label={form.isNew ? '内容文件' : '替换内容文件'}
-          hint="支持 HTML，或 png / jpg / webp / svg 图片"
+          hint="单个 HTML / 图片，或带 js、css、字体依赖时直接选整个目录（入口放 index.html）"
           className="sm:col-span-2"
           required={needsFile}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <label className="cursor-pointer rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] text-muted transition hover:text-ink">
               选择文件
               <input
                 type="file"
                 className="hidden"
+                multiple
                 accept=".html,.htm,image/*"
                 onChange={(event) => {
-                  void pick(event.target.files?.[0] ?? null)
+                  void pick(event.target.files, false)
                   event.target.value = ''
                 }}
               />
             </label>
+            <label className="cursor-pointer rounded-lg border border-line px-2.5 py-1.5 text-[11.5px] text-muted transition hover:text-ink">
+              选择目录
+              <input
+                type="file"
+                className="hidden"
+                multiple
+                {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+                onChange={(event) => {
+                  void pick(event.target.files, true)
+                  event.target.value = ''
+                }}
+              />
+            </label>
+            {picked.length ? (
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 text-[11px] text-faint transition hover:text-danger"
+                onClick={() =>
+                  patch({
+                    files: undefined,
+                    bundled: false,
+                    kind: isImageName(form.path) ? 'image' : 'html',
+                  })
+                }
+              >
+                清空
+              </button>
+            ) : null}
             <span className="truncate font-mono text-[10.5px] text-faint">
-              {form.file
-                ? `${formatBytes(form.file.bytes)} · .${form.file.ext}`
+              {picked.length
+                ? `${picked.length} 个文件 · ${formatBytes(pickedBytes)}`
                 : form.path || '尚未选择'}
             </span>
           </div>
           <p className="mt-1 text-[10px] text-faint">
-            路径固定为 <span className="font-mono">content/diagrams/{subject}/&lt;标识&gt;.&lt;扩展名&gt;</span>
+            入口 <span className="font-mono">{previewPath || '—'}</span>
+            {bundle ? '，同目录下的 js / css / 字体随本次发布一起下发' : ''}
           </p>
+          {pickError ? <p className="mt-1 text-[10.5px] text-danger">{pickError}</p> : null}
         </Field>
       </div>
     </Modal>
@@ -850,7 +1003,7 @@ function PublishDialog({
   open: boolean
   onClose: () => void
   nextVersion: number
-  summary: { added: number; changed: number; removed: number; replaced: number }
+  summary: { added: number; changed: number; removed: number; replaced: number; bytes: number }
   onPublish: (payload: {
     notes: string
     minAppVersionCode: string
@@ -900,7 +1053,13 @@ function PublishDialog({
           <Badge tone="amber">替换内容 {summary.changed}</Badge>
           <Badge tone="red">删除 {summary.removed}</Badge>
           {summary.replaced ? <Badge tone="violet">替换文件 {summary.replaced}</Badge> : null}
+          {summary.bytes ? <Badge tone="neutral">{formatBytes(summary.bytes)}</Badge> : null}
         </div>
+        {summary.bytes > 8 * 1024 * 1024 ? (
+          <p className="text-[10.5px] text-danger">
+            本次上传约 {formatBytes(summary.bytes)}，超过客户端单次 8 MB 的更新上限；请拆成多次发布或压缩资源。
+          </p>
+        ) : null}
 
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
           <Field label="版本说明" hint="版本列表里显示的一句话">

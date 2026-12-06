@@ -18,8 +18,8 @@ import { DATA_DIR, db, nowIso, tx } from './db.js'
 import { fail } from './http.js'
 import { TOOL_BY_ID } from './catalog.js'
 
-/** 内容文件的类型；sqlite 不进自动通道，见 publish 的说明。 */
-export type ContentKind = 'json' | 'html' | 'sqlite'
+/** 内容文件的类型；sqlite 不进自动通道，见 publish 的说明。asset 是示意图目录里的 js / css / 字体等依赖。 */
+export type ContentKind = 'json' | 'html' | 'sqlite' | 'asset'
 
 /** 示意图的展示形式：可交互页面，或一张静态图片。 */
 export type DiagramKind = 'html' | 'image'
@@ -410,12 +410,24 @@ export function publishContentVersion(
     dropped.push(existing)
   }
   // 被删掉的示意图如果没人再引用它的文件，文件也一起删掉，
-  // 否则客户端会永远留着一份打不开的 HTML / 图片
+  // 否则客户端会永远留着一份打不开的 HTML / 图片。
+  // 多文件示意图的入口约定在 <id>/index.html，整个目录都是它的资源，按目录一起清理。
   for (const item of dropped) {
-    const stillUsed = [...diagramsById.values()].some((other) => other.path === item.path)
-    if (!stillUsed && !uploadedPaths.has(item.path) && filesByPath.has(item.path)) {
-      filesByPath.delete(item.path)
-      removed.add(item.path)
+    const dir = item.path.endsWith('/index.html')
+      ? item.path.slice(0, item.path.lastIndexOf('/'))
+      : ''
+    const stillUsed = [...diagramsById.values()].some((other) =>
+      dir ? other.path.startsWith(`${dir}/`) : other.path === item.path,
+    )
+    if (stillUsed) continue
+    const candidates = dir
+      ? [...filesByPath.keys()].filter((path) => path.startsWith(`${dir}/`))
+      : [item.path]
+    for (const path of candidates) {
+      if (!uploadedPaths.has(path) && filesByPath.has(path)) {
+        filesByPath.delete(path)
+        removed.add(path)
+      }
     }
   }
 
@@ -617,7 +629,8 @@ export function rollbackContentVersion(
 function guessKind(path: string): ContentKind {
   if (path.endsWith('.json')) return 'json'
   if (path.endsWith('.db')) return 'sqlite'
-  return 'html'
+  if (path.endsWith('.html') || path.endsWith('.htm')) return 'html'
+  return 'asset'
 }
 
 /** 启动时保证基线版本存在：它代表 APK 内置内容，没有任何需要下载的文件。 */
