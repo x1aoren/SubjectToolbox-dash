@@ -467,7 +467,7 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
       | FeedbackRow
       | undefined
     if (!row) fail(404, 'not_found', '反馈不存在')
-    const body = (request.body ?? {}) as { body?: string; internal?: boolean; status?: string }
+    const body = (request.body ?? {}) as { body?: string; internal?: boolean }
     const text = clampText(body.body, 4000)
     if (!text) fail(400, 'empty_reply', '回复内容不能为空')
     const internal = body.internal === true
@@ -480,31 +480,13 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
       )
       .run(id, 'staff', user.id, user.displayName, text, internal ? 1 : 0, at)
 
-    let nextStatus = row.status
-    if (!internal && !row.merged_into && row.status === 'pending') nextStatus = 'in_progress'
+    // 回复只记录沟通内容与回复时间，不再自动流转状态；状态由人工在右侧面板显式修改
     db()
       .prepare(
-        `UPDATE feedback SET status = ?, last_reply_at = CASE WHEN ? = 1 THEN last_reply_at ELSE ? END,
+        `UPDATE feedback SET last_reply_at = CASE WHEN ? = 1 THEN last_reply_at ELSE ? END,
            updated_at = ? WHERE id = ?`,
       )
-      .run(nextStatus, internal ? 1 : 0, at, at, id)
-
-    if (!internal && nextStatus !== row.status) {
-      db()
-        .prepare(
-          `INSERT INTO feedback_messages(feedback_id, author_type, author_id, author_name, body, internal, created_at)
-           VALUES(?,?,?,?,?,?,?)`,
-        )
-        .run(
-          id,
-          'system',
-          null,
-          '系统',
-          `状态由「${STATUS_LABEL[row.status]}」自动变更为「${STATUS_LABEL[nextStatus]}」`,
-          0,
-          at,
-        )
-    }
+      .run(internal ? 1 : 0, at, at, id)
 
     audit(
       request,
