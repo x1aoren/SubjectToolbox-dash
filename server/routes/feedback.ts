@@ -72,6 +72,7 @@ interface FeedbackRow {
   merged_at: string | null
   device_model: string | null
   device_grade: string | null
+  device_class: string | null
   assignee_name: string | null
   message_count: number
   merged_count: number
@@ -120,6 +121,7 @@ function feedbackJson(row: FeedbackRow) {
           sn: row.sn,
           model: row.device_model ?? '',
           grade: row.device_grade ?? '',
+          className: row.device_class ?? '',
         }
       : null,
     messageCount: num(row.message_count),
@@ -127,7 +129,7 @@ function feedbackJson(row: FeedbackRow) {
 }
 
 const LIST_SELECT = `
-  SELECT f.*, d.model AS device_model, d.grade AS device_grade,
+  SELECT f.*, d.model AS device_model, d.grade AS device_grade, d.class_name AS device_class,
          u.display_name AS assignee_name,
          t.title AS target_title, t.status AS target_status,
          (SELECT COUNT(*) FROM feedback_messages m WHERE m.feedback_id = f.id) AS message_count,
@@ -514,6 +516,60 @@ export async function feedbackRoutes(app: FastifyInstance): Promise<void> {
       internal ? '添加了内部备注' : '回复了用户反馈',
     )
     return detail(request, id)
+  })
+
+  /** 删除整条反馈：需要二次确认（confirm=1）；合并到它的重复反馈会恢复独立跟踪。 */
+  app.delete('/api/feedback/:id', async (request) => {
+    const user = requirePermission(request, 'feedback.delete')
+    const id = String((request.params as Row).id)
+    if (String((request.query as Row).confirm ?? '') !== '1') {
+      fail(400, 'confirm_required', '删除反馈需要二次确认')
+    }
+    const row = db().prepare('SELECT * FROM feedback WHERE id = ?').get(id) as
+      | FeedbackRow
+      | undefined
+    if (!row) fail(404, 'not_found', '反馈不存在')
+
+    const children = many<{ id: string }>(
+      'SELECT id FROM feedback WHERE merged_into = ?',
+      id,
+    )
+    const at = nowIso()
+    db().exec('BEGIN')
+    try {
+      if (children.length > 0) {
+        db()
+          .prepare('UPDATE feedback SET merged_into = NULL, merged_at = NULL, updated_at = ? WHERE merged_into = ?')
+          .run(at, id)
+        const insertMessage = db().prepare(
+          `INSERT INTO feedback_messages(feedback_id, author_type, author_id, author_name, body, internal, created_at)
+           VALUES(?,'system',NULL,'系统','关联的目标反馈已被删除，本反馈恢复独立跟踪。',0,?)`,
+        )
+        for (const child of children) insertMessage.run(child.id, at)
+      }
+      db()
+        .prepare("DELETE FROM attachments WHERE target_type = 'feedback' AND target_id = ?")
+        .run(id)
+      db().prepare('DELETE FROM feedback_messages WHERE feedback_id = ?').run(id)
+      db().prepare('DELETE FROM feedback WHERE id = ?').run(id)
+      db().exec('COMMIT')
+    } catch (error) {
+      db().exec('ROLLBACK')
+      throw error
+    }
+
+    audit(
+      request,
+      user,
+      'feedback.delete',
+      'feedback',
+      id,
+      row.title,
+      `删除反馈 #${id.slice(-6).toUpperCase()}「${clampText(row.title, 60)}」${
+        children.length > 0 ? `，${children.length} 条合并反馈恢复独立跟踪` : ''
+      }`,
+    )
+    return { ok: true, unlinked: children.length }
   })
 
   app.delete('/api/feedback/:id/messages/:messageId', async (request) => {

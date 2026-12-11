@@ -11,13 +11,27 @@ import {
   type RemoteConfig,
 } from '../config-domain.js'
 import { TOOLS } from '../catalog.js'
-import { clampReason, clearOverrides, overrideMap, overrideRows, setOverride } from '../overrides.js'
+import {
+  clampReason,
+  clearOverrides,
+  groupOverrideMap,
+  groupOverrideRows,
+  overrideMap,
+  overrideRows,
+  setOverride,
+} from '../overrides.js'
 import {
   DYNAMIC_DIAGRAM_TOOL_PREFIX,
   activeContent,
   allManagedDiagramToolIds,
   managedDiagramTools,
 } from '../content-domain.js'
+import {
+  loadScheduleContext,
+  resolveScheduleNow,
+  scheduleClock,
+  schedulePublicPayload,
+} from '../schedule-domain.js'
 
 type Row = Record<string, unknown>
 
@@ -93,9 +107,23 @@ function configPayload() {
 
 function overridePayload(sn: string) {
   const device = db()
-    .prepare('SELECT sn, model, manufacturer, app_version, channel FROM devices WHERE sn = ?')
+    .prepare(
+      `SELECT d.sn, d.model, d.manufacturer, d.app_version, d.channel, d.grade, d.class_name,
+              d.group_id, g.name AS group_name
+       FROM devices d LEFT JOIN device_groups g ON g.id = d.group_id WHERE d.sn = ?`,
+    )
     .get(sn) as
-    | { sn: string; model: string; manufacturer: string; app_version: string; channel: string }
+    | {
+        sn: string
+        model: string
+        manufacturer: string
+        app_version: string
+        channel: string
+        grade: string
+        class_name: string
+        group_id: string | null
+        group_name: string | null
+      }
     | undefined
   if (!device) fail(404, 'not_found', '设备不存在')
   const config = revisionJson(activeRevision())
@@ -107,11 +135,14 @@ function overridePayload(sn: string) {
   )
   const rows = overrideRows(sn)
   const rowMap = new Map(rows.map((row) => [row.toolId, row]))
+  const groupRows = device.group_id ? groupOverrideRows(device.group_id) : []
+  const groupMap = new Map(groupRows.map((row) => [row.toolId, row]))
   const globalReasonById = new Map(config.tools.map((tool) => [tool.toolId, tool.disabledReason]))
   // 工具目录 + 云端示意图：设备级开关也要能单独控制每张图
   const tools = [...TOOLS, ...managedDiagramTools()].map((tool) => {
     const state = base.tools[tool.id] ?? defaultToolConfig(tool.id)
     const row = rowMap.get(tool.id)
+    const groupRow = groupMap.get(tool.id)
     return {
       toolId: tool.id,
       title: tool.title,
@@ -123,9 +154,11 @@ function overridePayload(sn: string) {
       parentId: tool.parentId ?? null,
       globalEnabled: state.enabled,
       overrideEnabled: row ? row.enabled : null,
-      effectiveEnabled: row ? row.enabled : state.enabled,
+      groupEnabled: groupRow ? groupRow.enabled : null,
+      effectiveEnabled: row ? row.enabled : groupRow ? groupRow.enabled : state.enabled,
       note: row?.note ?? '',
       reason: row?.reason ?? '',
+      groupReason: groupRow?.reason ?? '',
       disabledReasonGlobal: globalReasonById.get(tool.id) ?? '',
       updatedBy: row?.updatedBy ?? '',
       updatedAt: row?.updatedAt ?? null,
@@ -143,6 +176,15 @@ function overridePayload(sn: string) {
       manufacturer: device.manufacturer,
       appVersion: device.app_version,
       channel: device.channel,
+      grade: device.grade,
+      className: device.class_name,
+      groupId: device.group_id,
+      groupName: device.group_name ?? '',
+    },
+    group: {
+      id: device.group_id,
+      name: device.group_name ?? '',
+      overrideCount: groupRows.length,
     },
     tools,
     overrideCount: rows.length,
@@ -293,13 +335,30 @@ export async function configRoutes(app: FastifyInstance): Promise<void> {
     const sn = clampText(query.sn, 64) || 'stb-preview-device'
     const config = source === 'draft' ? parseStoredConfig(state().draft_json) : revisionJson(activeRevision())
     const overrides = overrideMap(sn)
-    const effective = effectiveConfig(config, { version, channel, sn }, overrides, activeContent())
+    const device = db().prepare('SELECT group_id FROM devices WHERE sn = ?').get(sn) as
+      | { group_id: string | null }
+      | undefined
+    const groupOverrides = groupOverrideMap(device?.group_id)
+    // ?at=HH:mm / ISO：非生产环境可模拟时段，直接预览「上课时 / 课间」的生效结果
+    const { ms: nowMs, simulated } = resolveScheduleNow(query.at)
+    const schedule = loadScheduleContext(nowMs, device?.group_id)
+    const effective = effectiveConfig(
+      config,
+      { version, channel, sn },
+      overrides,
+      activeContent(),
+      groupOverrides,
+      schedule,
+    )
     return {
       source,
       revision: revisionSummary(activeRevision()),
       context: { version, channel, sn },
       config: effective,
+      schedule: schedulePublicPayload(schedule),
+      ...(simulated ? { simulatedAt: scheduleClock(nowMs).time } : {}),
       deviceOverrides: overrides.size,
+      groupOverrides: groupOverrides.size,
       toolTitles: Object.fromEntries(
         [...TOOLS, ...managedDiagramTools()].map((tool) => [tool.id, tool.title]),
       ),

@@ -3,13 +3,16 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   ChevronLeft,
   Copy,
+  FolderTree,
   Inbox,
   Power,
   RotateCcw,
+  Save,
   Tablet,
+  Trash2,
   TriangleExclamationPoint,
 } from 'lucide-react'
-import { del, put } from '../lib/api'
+import { del, patch, put } from '../lib/api'
 import { useAuth, useCatalog, useToast } from '../lib/app-context'
 import { useApi, useInterval } from '../lib/useApi'
 import {
@@ -25,7 +28,13 @@ import {
   formatRelative,
   relativeTime,
 } from '../lib/format'
-import type { ConfigPreview, DeviceDetailResponse, DeviceOverrideResponse, DeviceOverrideTool } from '../lib/types'
+import type {
+  ConfigPreview,
+  DeviceDetailResponse,
+  DeviceGroupListResponse,
+  DeviceOverrideResponse,
+  DeviceOverrideTool,
+} from '../lib/types'
 import { ToolBadge } from '../lib/tool-icons'
 import { AreaChart, BarList } from '../components/charts'
 import {
@@ -38,6 +47,7 @@ import {
   Input,
   KeyValue,
   Modal,
+  Select,
   Skeleton,
   Switch,
 } from '../components/ui'
@@ -52,6 +62,13 @@ export function DeviceDetailPage(): React.JSX.Element {
   const [reasonDrafts, setReasonDrafts] = useState<Record<string, string>>({})
   const [clearOpen, setClearOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [profileGrade, setProfileGrade] = useState('')
+  const [profileClass, setProfileClass] = useState('')
+  const [profileGroupId, setProfileGroupId] = useState('')
+  const [savingProfile, setSavingProfile] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteAck, setDeleteAck] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const { data, loading, error, reload } = useApi<DeviceDetailResponse>(
     `/api/devices/${encodeURIComponent(sn)}`,
   )
@@ -60,6 +77,7 @@ export function DeviceDetailPage(): React.JSX.Element {
   const overrides = useApi<DeviceOverrideResponse>(
     can('config.view') ? `/api/devices/${encodeURIComponent(sn)}/overrides` : null,
   )
+  const groups = useApi<DeviceGroupListResponse>(can('device.manage') ? '/api/groups' : null)
   const preview = useApi<ConfigPreview>(
     previewOpen && data
       ? `/api/config/preview?sn=${encodeURIComponent(sn)}&version=${encodeURIComponent(data.device.appVersion)}&channel=${data.device.channel}`
@@ -67,6 +85,15 @@ export function DeviceDetailPage(): React.JSX.Element {
   )
 
   const canEdit = can('device.control')
+  const canManage = can('device.manage')
+
+  // 档案表单跟随最新设备数据（页面 30 秒自动刷新，不能把用户正在编辑的内容冲掉）
+  useEffect(() => {
+    if (!data) return
+    setProfileGrade(data.device.grade)
+    setProfileClass(data.device.className)
+    setProfileGroupId(data.device.groupId ?? '')
+  }, [data?.device.sn, data?.device.grade, data?.device.className, data?.device.groupId])
 
   // 云端示意图也会出现在单设备开关里，进页面时刷新目录拿到最新标题与父级
   useEffect(() => {
@@ -137,6 +164,39 @@ export function DeviceDetailPage(): React.JSX.Element {
       reload()
     } catch (failure) {
       toast(failure instanceof Error ? failure.message : '操作失败', 'error')
+    }
+  }
+
+  const saveProfile = async (): Promise<void> => {
+    setSavingProfile(true)
+    try {
+      await patch(`/api/devices/${encodeURIComponent(sn)}`, {
+        grade: profileGrade,
+        className: profileClass.trim(),
+        groupId: profileGroupId || null,
+      })
+      toast('设备档案已更新', 'success')
+      reload()
+      overrides.reload()
+      groups.reload()
+    } catch (failure) {
+      toast(failure instanceof Error ? failure.message : '保存失败', 'error')
+    } finally {
+      setSavingProfile(false)
+    }
+  }
+
+  const removeDevice = async (): Promise<void> => {
+    setDeleting(true)
+    try {
+      await del(`/api/devices/${encodeURIComponent(sn)}?confirm=1`)
+      toast('设备已删除', 'success')
+      setDeleteOpen(false)
+      navigate('/telemetry/devices')
+    } catch (failure) {
+      toast(failure instanceof Error ? failure.message : '删除失败', 'error')
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -219,11 +279,19 @@ export function DeviceDetailPage(): React.JSX.Element {
                 {CHANNEL_LABELS[device.channel] ?? device.channel}
               </Badge>
             </div>
-            <div className="mt-1 flex items-center gap-2 text-[11px] text-faint">
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-faint">
               <span>
                 {[device.manufacturer, device.model].filter(Boolean).join(' ') || '未登记型号'}
               </span>
-              <span>· {device.grade || '未填写年级'}</span>
+              <span>
+                · {[device.grade, device.className].filter(Boolean).join(' · ') || '未填写年级班级'}
+              </span>
+              {device.groupName ? (
+                <span className="flex items-center gap-1 rounded-full bg-surface-3 px-1.5 py-0.5 text-muted">
+                  <FolderTree size={10} />
+                  {device.groupName}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -249,6 +317,82 @@ export function DeviceDetailPage(): React.JSX.Element {
           </Card>
         ))}
       </div>
+
+      {canManage ? (
+        <Card className="mb-3">
+          <CardHeader
+            title="设备档案与分组"
+            description="年级、班级由后台手工维护；分组会参与工具开关计算（优先级：单设备 > 分组 > 全局），修改后立即生效"
+            action={
+              <Button
+                variant="outline"
+                size="xs"
+                icon={<Save size={11} />}
+                loading={savingProfile}
+                disabled={
+                  profileGrade === device.grade &&
+                  profileClass.trim() === device.className &&
+                  (profileGroupId || '') === (device.groupId ?? '')
+                }
+                onClick={() => void saveProfile()}
+              >
+                保存档案
+              </Button>
+            }
+          />
+          <div className="grid gap-3 px-5 pb-4 pt-3 sm:grid-cols-3">
+            <div>
+              <div className="mb-1 text-[10px] text-faint">年级</div>
+              <Input
+                value={profileGrade}
+                onChange={(event) => setProfileGrade(event.target.value)}
+                list="device-grade-options"
+                maxLength={20}
+                placeholder="高一"
+                className="h-8 text-[12px]"
+              />
+              <datalist id="device-grade-options">
+                <option value="高一" />
+                <option value="高二" />
+                <option value="高三" />
+              </datalist>
+            </div>
+            <div>
+              <div className="mb-1 text-[10px] text-faint">班级</div>
+              <Input
+                value={profileClass}
+                onChange={(event) => setProfileClass(event.target.value)}
+                maxLength={20}
+                placeholder="3班"
+                className="h-8 text-[12px]"
+              />
+            </div>
+            <div>
+              <div className="mb-1 flex items-center gap-1 text-[10px] text-faint">
+                <FolderTree size={10} /> 分组
+              </div>
+              <Select
+                value={profileGroupId}
+                onChange={(event) => setProfileGroupId(event.target.value)}
+                className="h-8 text-[12px]"
+              >
+                <option value="">未分组</option>
+                {(groups.data?.items ?? []).map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}（{group.deviceCount} 台）
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+          {overrides.data?.group && overrides.data.group.overrideCount > 0 ? (
+            <div className="border-t border-line px-5 py-2 text-[10.5px] text-faint">
+              所属分组「{overrides.data.group.name}」有 {overrides.data.group.overrideCount} 项分组级开关；
+              下方表格的「分组」列显示每项的实际设置，单设备开关优先于分组。
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
 
       {can('config.view') ? (
         <Card className="mb-3 overflow-hidden">
@@ -282,11 +426,12 @@ export function DeviceDetailPage(): React.JSX.Element {
             }
           />
           <div className="overflow-x-auto">
-            <table className="table min-w-[1120px]">
+            <table className="table min-w-[1300px]">
               <thead>
                 <tr>
                   <th>工具</th>
                   <th>云端默认</th>
+                  <th>分组设置</th>
                   <th>本设备</th>
                   <th>状态</th>
                   <th className="w-[300px]">停用原因（本设备）</th>
@@ -295,12 +440,20 @@ export function DeviceDetailPage(): React.JSX.Element {
               </thead>
               <tbody>
                 {(overrides.data?.tools ?? []).map((tool) => {
+                  const inheritedEnabled =
+                    tool.groupEnabled !== null ? tool.groupEnabled : tool.globalEnabled
                   const state =
-                    tool.overrideEnabled === null
-                      ? { label: '跟随云端', tone: 'neutral' as const }
-                      : tool.overrideEnabled
-                        ? { label: '单独启用', tone: 'green' as const }
-                        : { label: '单独停用', tone: 'red' as const }
+                    tool.overrideEnabled !== null
+                      ? {
+                          label: tool.overrideEnabled ? '单设备启用' : '单设备停用',
+                          tone: (tool.overrideEnabled ? 'amber' : 'red') as 'amber' | 'red',
+                        }
+                      : tool.groupEnabled !== null
+                        ? {
+                            label: tool.groupEnabled ? '分组启用' : '分组停用',
+                            tone: 'violet' as const,
+                          }
+                        : { label: '跟随云端', tone: 'neutral' as const }
                   const parentTool = tool.parentId ? toolById.get(tool.parentId) : undefined
                   const kindMeta = TOOL_KIND_META[tool.kind ?? 'tool'] ?? TOOL_KIND_META.tool!
                   const reasonDraft = reasonDrafts[tool.toolId] ?? tool.reason ?? ''
@@ -332,12 +485,33 @@ export function DeviceDetailPage(): React.JSX.Element {
                         </Badge>
                       </td>
                       <td>
+                        {!overrides.data?.device.groupId ? (
+                          <span className="text-[10.5px] text-faint">未分组</span>
+                        ) : tool.groupEnabled === null ? (
+                          <span className="text-[10.5px] text-faint">跟随全局</span>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <Badge tone={tool.groupEnabled ? 'violet' : 'red'}>
+                              {tool.groupEnabled ? '分组启用' : '分组停用'}
+                            </Badge>
+                            {!tool.groupEnabled ? (
+                              <div
+                                className="max-w-[190px] truncate text-[10px] text-faint"
+                                title={tool.groupReason || tool.disabledReasonGlobal || undefined}
+                              >
+                                {tool.groupReason || '未填分组原因'}
+                              </div>
+                            ) : null}
+                          </div>
+                        )}
+                      </td>
+                      <td>
                         <Switch
                           checked={tool.effectiveEnabled}
                           disabled={!canEdit || updatingTool === tool.toolId}
                           label={`${tool.title} 在这台设备上的开关`}
                           onChange={(checked) =>
-                            void setToolOverride(tool, checked === tool.globalEnabled ? null : checked)
+                            void setToolOverride(tool, checked === inheritedEnabled ? null : checked)
                           }
                         />
                       </td>
@@ -358,8 +532,8 @@ export function DeviceDetailPage(): React.JSX.Element {
                                   [tool.toolId]: event.target.value,
                                 }))
                               }
-                              placeholder="留空则使用全局停用原因"
-                              title="仅在本设备单独停用时生效；留空则回退到全局停用原因 / 客户端默认文案"
+                              placeholder="留空则使用分组 / 全局停用原因"
+                              title="仅在本设备单独停用时生效；留空则回退到分组停用原因、全局停用原因或客户端默认文案"
                               className="h-8 min-w-0 flex-1 text-[11.5px]"
                               maxLength={120}
                               aria-label={`${tool.title} 的本设备停用原因`}
@@ -398,7 +572,7 @@ export function DeviceDetailPage(): React.JSX.Element {
                 })}
                 {!overrides.data ? (
                   <tr>
-                    <td colSpan={6}>
+                    <td colSpan={7}>
                       <Skeleton className="h-7 w-full" />
                     </td>
                   </tr>
@@ -407,8 +581,9 @@ export function DeviceDetailPage(): React.JSX.Element {
             </table>
           </div>
           <div className="border-t border-line px-5 py-2.5 text-[10.5px] leading-5 text-faint">
-            提示：把开关拨回云端默认值即可清除单独控制。设备级设置会写审计日志，但不会随云端草稿发布。
-            「停用原因（本设备）」只在单独停用时可填，客户端优先展示它，留空则回退到全局停用原因。
+            提示：把开关拨回继承值即可清除单独控制（继承值 = 分组设置，没有分组设置时取云端默认）。
+            设备级与分组级设置都会写审计日志，但不会随云端草稿发布。
+            「停用原因（本设备）」只在单独停用时生效，客户端优先展示它，留空则回退到分组原因、全局停用原因。
           </div>
         </Card>
       ) : null}
@@ -550,6 +725,8 @@ export function DeviceDetailPage(): React.JSX.Element {
                 <KeyValue label="内容上报">{relativeTime(data.content.reportedAt)}</KeyValue>
               ) : null}
               <KeyValue label="年级">{device.grade || '未填写'}</KeyValue>
+              <KeyValue label="班级">{device.className || '未填写'}</KeyValue>
+              <KeyValue label="分组">{device.groupName || '未分组'}</KeyValue>
               <KeyValue label="首次活跃">{formatDateTime(device.firstSeenAt)}</KeyValue>
               <KeyValue label="最近活跃">{formatDateTime(device.lastSeenAt)}</KeyValue>
             </div>
@@ -705,9 +882,25 @@ export function DeviceDetailPage(): React.JSX.Element {
 
       <div className="mt-4 flex items-center justify-between text-[10.5px] text-faint">
         <span>最近刷新 {formatRelative(new Date().toISOString())}</span>
-        <button type="button" onClick={reload} className="transition hover:text-ink">
-          重新加载
-        </button>
+        <div className="flex items-center gap-3">
+          <button type="button" onClick={reload} className="transition hover:text-ink">
+            重新加载
+          </button>
+          {canManage ? (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteAck(false)
+                setDeleteOpen(true)
+              }}
+              className="flex items-center gap-1 text-faint/70 transition hover:text-danger"
+              title="删除这台设备及其数据"
+            >
+              <Trash2 size={10} />
+              删除设备
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <Modal
@@ -743,6 +936,12 @@ export function DeviceDetailPage(): React.JSX.Element {
               <span>设备 SN：{preview.data.context.sn}</span>
               <span>·</span>
               <span>{preview.data.deviceOverrides} 项设备级覆盖</span>
+              {preview.data.groupOverrides > 0 ? (
+                <>
+                  <span>·</span>
+                  <span>{preview.data.groupOverrides} 项分组覆盖</span>
+                </>
+              ) : null}
             </div>
             <PreviewDisabledTools preview={preview.data} />
             <pre className="code-block max-h-[54vh]">{JSON.stringify(preview.data.config, null, 2)}</pre>
@@ -769,7 +968,54 @@ export function DeviceDetailPage(): React.JSX.Element {
         }
       >
         <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-[12px] leading-5 text-muted">
-          当前有 {overrides.data?.overrideCount ?? 0} 项单独控制。恢复后不会影响其他设备，也不会改变云端全局开关。
+          当前有 {overrides.data?.overrideCount ?? 0} 项单独控制。恢复后不会影响其他设备，也不会改变云端全局开关与分组开关。
+        </div>
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="删除这台设备"
+        description="删除后不可恢复，设备会从列表、遥测与配置下发中彻底移除。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setDeleteOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              icon={<Trash2 size={12} />}
+              loading={deleting}
+              disabled={!deleteAck}
+              onClick={() => void removeDevice()}
+            >
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="rounded-xl border border-danger/30 bg-danger-soft/50 p-3.5 text-[12px] leading-5 text-danger">
+            会同时删除这台设备的全部遥测事件、崩溃记录、反馈与对话、设备级开关和工具清单；
+            其它设备合并到它的反馈会恢复独立跟踪。这个操作不会进入回收站。
+          </div>
+          <div className="rounded-xl border border-line bg-surface-2 p-3 text-[12px] text-muted">
+            设备：<span className="font-mono text-ink">{device.sn}</span>
+            <br />
+            {[device.manufacturer, device.model].filter(Boolean).join(' ') || '未登记型号'} ·{' '}
+            {[device.grade, device.className].filter(Boolean).join(' · ') || '未填写年级班级'} ·{' '}
+            {device.feedbackCount} 条反馈
+          </div>
+          <label className="flex items-start gap-2 text-[12px] leading-5 text-ink">
+            <input
+              type="checkbox"
+              checked={deleteAck}
+              onChange={(event) => setDeleteAck(event.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 accent-[var(--danger)]"
+            />
+            我确认这台设备已经停用或不再需要，并了解数据不可恢复。
+          </label>
         </div>
       </Modal>
     </div>
@@ -793,8 +1039,20 @@ function PreviewDisabledTools({ preview }: { preview: ConfigPreview }): React.JS
             >
               {state.disabledReason || '（客户端默认文案）'}
             </span>
-            <Badge tone={state.disabledReasonSource === 'device' ? 'amber' : 'neutral'}>
-              {state.disabledReasonSource === 'device' ? '单设备' : '全局'}
+            <Badge
+              tone={
+                state.disabledReasonSource === 'device'
+                  ? 'amber'
+                  : state.disabledReasonSource === 'group'
+                    ? 'violet'
+                    : 'neutral'
+              }
+            >
+              {state.disabledReasonSource === 'device'
+                ? '单设备'
+                : state.disabledReasonSource === 'group'
+                  ? '分组'
+                  : '全局'}
             </Badge>
           </div>
         ))}

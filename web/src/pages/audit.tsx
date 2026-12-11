@@ -38,6 +38,16 @@ const ACTION_TONE: Record<string, 'brand' | 'red' | 'amber' | 'blue' | 'neutral'
   'key.revoke': 'red',
   'system.reset_demo': 'red',
   'device.override': 'amber',
+  'device.update': 'blue',
+  'device.batch': 'amber',
+  'device.delete': 'red',
+  'group.create': 'brand',
+  'group.update': 'blue',
+  'group.delete': 'red',
+  'group.devices': 'blue',
+  'group.override': 'amber',
+  'feedback.delete': 'red',
+  'feedback.message.delete': 'red',
 }
 
 export function AuditPage(): React.JSX.Element {

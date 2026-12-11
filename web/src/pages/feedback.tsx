@@ -42,6 +42,7 @@ import {
   Card,
   Drawer,
   EmptyState,
+  Field,
   Input,
   Modal,
   Pagination,
@@ -105,6 +106,9 @@ export function FeedbackPage(): React.JSX.Element {
   const [tagText, setTagText] = useState('')
   const [deleteMessage, setDeleteMessage] = useState<FeedbackMessage | null>(null)
   const [deletingMessage, setDeletingMessage] = useState(false)
+  const [deleteFeedbackOpen, setDeleteFeedbackOpen] = useState(false)
+  const [deleteFeedbackInput, setDeleteFeedbackInput] = useState('')
+  const [deletingFeedback, setDeletingFeedback] = useState(false)
   const [linkOpen, setLinkOpen] = useState(false)
   const [linkNumber, setLinkNumber] = useState('')
   const [linking, setLinking] = useState(false)
@@ -268,6 +272,28 @@ export function FeedbackPage(): React.JSX.Element {
       toast(errorMessage(error), 'error')
     } finally {
       setDeletingMessage(false)
+    }
+  }
+
+  const removeFeedback = async (): Promise<void> => {
+    if (!selected || !feedback) return
+    if (deleteFeedbackInput.trim().toUpperCase() !== feedback.number) {
+      toast('请输入正确的反馈编号以确认删除', 'info')
+      return
+    }
+    setDeletingFeedback(true)
+    try {
+      await del(`/api/feedback/${selected}?confirm=1`)
+      toast('反馈已删除', 'success')
+      setDeleteFeedbackOpen(false)
+      setDeleteFeedbackInput('')
+      setSelected(null)
+      list.reload()
+      stats.reload()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setDeletingFeedback(false)
     }
   }
 
@@ -439,7 +465,9 @@ export function FeedbackPage(): React.JSX.Element {
                       <div className="font-mono text-[11.5px] text-ink">{item.sn || '—'}</div>
                       <div className="text-[10px] text-faint">
                         {item.device?.model || '未登记设备'}
-                        {item.device?.grade ? ` · ${item.device.grade}` : ''}
+                        {item.device?.grade || item.device?.className
+                          ? ` · ${[item.device?.grade, item.device?.className].filter(Boolean).join(' ')}`
+                          : ''}
                       </div>
                     </td>
                     <td className="num text-[11.5px] text-muted">{item.appVersion ?? '—'}</td>
@@ -777,8 +805,27 @@ export function FeedbackPage(): React.JSX.Element {
                     {feedback.device.sn}
                   </Link>
                   <span className="text-[10px] text-faint">
-                    {[feedback.device.model, feedback.device.grade].filter(Boolean).join(' · ') || '未登记型号与年级'}
+                    {[feedback.device.model, feedback.device.grade, feedback.device.className]
+                      .filter(Boolean)
+                      .join(' · ') || '未登记型号与年级'}
                   </span>
+                </div>
+              ) : null}
+
+              {canDeleteMessage ? (
+                <div className="mt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteFeedbackInput('')
+                      setDeleteFeedbackOpen(true)
+                    }}
+                    className="flex items-center gap-1 text-[10px] text-faint/70 transition hover:text-danger"
+                    title="删除整条反馈（需要输入编号确认）"
+                  >
+                    <Trash2 size={10} />
+                    删除这条反馈
+                  </button>
                 </div>
               ) : null}
             </div>
@@ -920,6 +967,58 @@ export function FeedbackPage(): React.JSX.Element {
             <p className="max-h-[220px] overflow-y-auto whitespace-pre-wrap text-[12px] leading-6 text-ink">
               {deleteMessage.body}
             </p>
+          </div>
+        ) : null}
+      </Modal>
+
+      <Modal
+        open={deleteFeedbackOpen}
+        onClose={() => setDeleteFeedbackOpen(false)}
+        title="删除整条反馈"
+        description="删除后不可恢复：这条反馈的对话、公开回复与内部备注都会一起移除，客户端也查不到它。"
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setDeleteFeedbackOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              icon={<Trash2 size={12} />}
+              loading={deletingFeedback}
+              disabled={
+                !feedback ||
+                deleteFeedbackInput.trim().toUpperCase() !== feedback.number
+              }
+              onClick={() => void removeFeedback()}
+            >
+              确认删除
+            </Button>
+          </>
+        }
+      >
+        {feedback ? (
+          <div className="space-y-3">
+            <div className="rounded-xl border border-danger/30 bg-danger-soft/50 p-3.5 text-[12px] leading-5 text-danger">
+              这是不可恢复的操作。如果只是想隐藏某条回复，请使用对话里的单条留言删除。
+            </div>
+            <div className="rounded-xl border border-line bg-surface-2 p-3 text-[12px] text-muted">
+              <div className="font-medium text-ink">#{feedback.number} · {feedback.title}</div>
+              <div className="mt-0.5">
+                {feedback.device?.sn ?? '未知设备'} · {messages.length} 条对话
+              </div>
+            </div>
+            <Field
+              label={`输入反馈编号 #${feedback.number} 以确认`}
+              hint="区分大小写不敏感；编号在反馈标题左侧。"
+            >
+              <Input
+                value={deleteFeedbackInput}
+                onChange={(event) => setDeleteFeedbackInput(event.target.value)}
+                placeholder={feedback.number}
+                autoFocus
+              />
+            </Field>
           </div>
         ) : null}
       </Modal>

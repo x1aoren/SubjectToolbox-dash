@@ -16,6 +16,7 @@ export interface MigrationResult {
   addedReasonColumn: boolean
   addedDiagramKind: boolean
   addedDeviceContentColumns: boolean
+  addedDeviceGroupColumns: boolean
   droppedSchoolColumn: boolean
   migratedOperatorUsers: number
   revisionsNormalized: number
@@ -42,6 +43,7 @@ export function runMigrations(): MigrationResult {
     addedReasonColumn: false,
     addedDiagramKind: false,
     addedDeviceContentColumns: false,
+    addedDeviceGroupColumns: false,
     droppedSchoolColumn: false,
     migratedOperatorUsers: 0,
     revisionsNormalized: 0,
@@ -105,6 +107,27 @@ export function runMigrations(): MigrationResult {
     }
   } catch (error) {
     console.error('[migrate] 补 devices 内容版本列失败', error)
+  }
+
+  // 1b-3) devices 的班级 / 分组列（设备分组功能）
+  try {
+    const columns = tableColumns('devices')
+    if (columns.length > 0 && !columns.includes('class_name')) {
+      database.exec("ALTER TABLE devices ADD COLUMN class_name TEXT NOT NULL DEFAULT ''")
+      result.addedDeviceGroupColumns = true
+    }
+    if (columns.length > 0 && !columns.includes('group_id')) {
+      database.exec('ALTER TABLE devices ADD COLUMN group_id TEXT')
+      result.addedDeviceGroupColumns = true
+    }
+    if (columns.length > 0 && !columns.includes('group_changed_at')) {
+      database.exec("ALTER TABLE devices ADD COLUMN group_changed_at TEXT NOT NULL DEFAULT ''")
+      result.addedDeviceGroupColumns = true
+    }
+    database.exec('CREATE INDEX IF NOT EXISTS idx_devices_group ON devices(group_id)')
+    database.exec('CREATE INDEX IF NOT EXISTS idx_devices_class ON devices(grade, class_name)')
+  } catch (error) {
+    console.error('[migrate] 补 devices 班级 / 分组列失败', error)
   }
 
   // 1c) 移除 devices.school：后台只服务本校，不再区分学校

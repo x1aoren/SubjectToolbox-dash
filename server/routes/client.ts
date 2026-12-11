@@ -11,7 +11,14 @@ import {
   readContentBlob,
 } from '../content-domain.js'
 import { TOOL_BY_ID } from '../catalog.js'
-import { overrideMap } from '../overrides.js'
+import { groupOverrideMap, groupOverrideMark, overrideMap } from '../overrides.js'
+import {
+  loadScheduleContext,
+  resolveScheduleNow,
+  scheduleClock,
+  scheduleFingerprint,
+  schedulePublicPayload,
+} from '../schedule-domain.js'
 import { allow } from '../rate-limit.js'
 
 type Row = Record<string, unknown>
@@ -178,15 +185,61 @@ function syncClientTools(sn: string, rawTools: unknown, at: string): number {
   }
   return seen.size
 }
-/** 单设备覆盖指纹：数量 + 最近更新时间；前台轮询据此判断“是否需要拉全量配置”。
- *  设备级启停不发布修订，因此不能只看全局 revision。 */
-function deviceOverrideMark(sn: string): { count: number; updatedAt: string | null } {
+/** 单设备 + 所属分组 + 作息表的覆盖指纹：数量 + 最近更新时间；
+ *  前台轮询据此判断“是否需要拉全量配置”。
+ *  设备级 / 分组级启停与分时段开关都不发布修订，因此不能只看全局 revision。
+ *  分组变更时间也计入 updatedAt：设备换组后即使两边覆盖数量相同也会触发一次刷新。
+ *  作息表的“当天已越过的最新边界”也会混进 updatedAt，换段 / 下课时客户端自动重拉配置。 */
+function deviceOverrideMark(sn: string, nowMs = Date.now()): {
+  count: number
+  updatedAt: string | null
+  groupId: string | null
+  schedule: {
+    activeSegmentId: string | null
+    activeSegmentName: string | null
+    activeSegmentKind: string | null
+    activeCourseId: string | null
+    activeCourseName: string | null
+    segmentStartAt: string | null
+    nextChangeAt: string | null
+  }
+} {
   const row = db()
     .prepare(
       'SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM device_tool_overrides WHERE sn = ?',
     )
     .get(sn) as { n: number; m: string | null } | undefined
-  return { count: Number(row?.n ?? 0), updatedAt: row?.m ?? null }
+  const device = db()
+    .prepare('SELECT group_id, group_changed_at FROM devices WHERE sn = ?')
+    .get(sn) as { group_id: string | null; group_changed_at: string } | undefined
+  const group = groupOverrideMark(device?.group_id)
+  const schedule = scheduleFingerprint(nowMs, device?.group_id)
+  // 只取不晚于 nowMs 的时间戳：生产环境里所有修改时间都在过去；
+  // 模拟时间（?at=）可能早于真实修改时间，过滤后换段仍能稳定推进指纹。
+  const stamps = [row?.m ?? null, group.updatedAt, device?.group_changed_at || null, schedule.updatedAt]
+    .filter(
+      (value): value is string =>
+        typeof value === 'string' &&
+        value.length > 0 &&
+        Number.isFinite(Date.parse(value)) &&
+        Date.parse(value) <= nowMs,
+    )
+    .sort()
+  return {
+    count: Number(row?.n ?? 0) + group.count,
+    updatedAt: stamps.length > 0 ? stamps[stamps.length - 1]! : null,
+    groupId: group.groupId,
+    // 额外字段：旧客户端只读 count/updatedAt，新客户端与控制台可据此显示当前时段
+    schedule: {
+      activeSegmentId: schedule.activeSegmentId,
+      activeSegmentName: schedule.activeSegmentName,
+      activeSegmentKind: schedule.activeSegmentKind,
+      activeCourseId: schedule.activeCourseId,
+      activeCourseName: schedule.activeCourseName,
+      segmentStartAt: schedule.segmentStartAt,
+      nextChangeAt: schedule.nextChangeAt,
+    },
+  }
 }
 
 export async function clientRoutes(app: FastifyInstance): Promise<void> {
@@ -206,9 +259,22 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       fail(429, 'too_many_requests', '配置拉取过于频繁，请稍后再试')
     }
     const { config, revision } = publishedConfig()
-    const effective = effectiveConfig(config, { version, channel, sn }, overrideMap(sn), activeContent())
+    const device = deviceRow(sn)
+    // ?at=HH:mm / ISO 仅在非生产环境生效，用于控制台模拟与自动化测试
+    const { ms: nowMs } = resolveScheduleNow(query.at)
+    const schedule = loadScheduleContext(nowMs, device?.group_id as string | null | undefined)
+    const effective = effectiveConfig(
+      config,
+      { version, channel, sn },
+      overrideMap(sn),
+      activeContent(),
+      groupOverrideMap(device?.group_id as string | null | undefined),
+      schedule,
+    )
     reply.header('Cache-Control', 'no-store')
-    return { revision, ...effective }
+    // 与握手保持一致：带上覆盖指纹，客户端应用配置时可以直接落盘，
+    // 不必只依赖 revision 轮询里那一份（分组开关与作息表同样计入指纹）。
+    return { revision, deviceOverrides: deviceOverrideMark(sn, nowMs), ...effective }
   })
 
   // 前台短轮询：只返回当前生效配置的修订号 + 本机单设备覆盖指纹，客户端发现变化后再走 /v1/config 拉全量。
@@ -220,6 +286,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     if (!allow(`rev:${sn}`, 180, 3_600_000)) {
       fail(429, 'too_many_requests', '修订号查询过于频繁，请稍后再试')
     }
+    const { ms: nowMs, simulated } = resolveScheduleNow(query.at)
     // 心跳语义：能每 30–60 秒轮询一次，说明这台设备正在前台使用。
     // 顺手刷新 last_seen_at，否则控制台的「在线 / 活跃」要等到下一次遥测上报才更新。
     // contentVersion 是客户端当前生效的内容版本：后台据此反推它已经拿到哪些示意图。
@@ -236,14 +303,29 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
         db().prepare('UPDATE devices SET last_seen_at = ? WHERE sn = ?').run(at, sn)
       }
     }
+    const device = db()
+      .prepare('SELECT group_id FROM devices WHERE sn = ?')
+      .get(sn) as { group_id: string | null } | undefined
+    const schedule = scheduleFingerprint(nowMs, device?.group_id)
     return {
       ok: true,
       revision: publishedConfig().revision,
-      deviceOverrides: deviceOverrideMark(sn),
+      deviceOverrides: deviceOverrideMark(sn, nowMs),
+      // 作息表：当前时段与下一次切换时间；换段时 updatedAt 指纹会变化，客户端随后重拉全量配置
+      schedule: {
+        activeSegmentId: schedule.activeSegmentId,
+        activeSegmentName: schedule.activeSegmentName,
+        activeSegmentKind: schedule.activeSegmentKind,
+        activeCourseId: schedule.activeCourseId,
+        activeCourseName: schedule.activeCourseName,
+        segmentStartAt: schedule.segmentStartAt,
+        nextChangeAt: schedule.nextChangeAt,
+      },
       // 内容版本随心跳一起带回来：客户端比对本地版本，落后才去拉清单，
       // 不必为了「有没有新内容」额外发一次请求。
       contentVersion: activeContent().version,
       serverTime: nowIso(),
+      ...(simulated ? { simulatedAt: scheduleClock(nowMs).time } : {}),
     }
   })
 
@@ -303,7 +385,16 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
 
     const toolsSynced = syncClientTools(sn, body.tools, at)
     const { config, revision } = publishedConfig()
-    const effective = effectiveConfig(config, { version, channel, sn }, overrideMap(sn), activeContent())
+    const registered = deviceRow(sn)
+    const schedule = loadScheduleContext(Date.now(), registered?.group_id as string | null | undefined)
+    const effective = effectiveConfig(
+      config,
+      { version, channel, sn },
+      overrideMap(sn),
+      activeContent(),
+      groupOverrideMap(registered?.group_id as string | null | undefined),
+      schedule,
+    )
     return {
       ok: true,
       serverTime: at,
@@ -311,6 +402,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       toolsSynced,
       // 供客户端初始化“单设备覆盖指纹”，避免前台轮询首 tick 多拉一次全量配置
       deviceOverrides: deviceOverrideMark(sn),
+      schedule: schedulePublicPayload(schedule),
       config: effective,
     }
   })

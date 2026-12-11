@@ -18,3 +18,8 @@ data/initial-client-key.txt
 .env.local
 .env.*.local
 !.env.example
+
+# 本地临时脚本 / 测试数据
+.temp/
+data-sched/
+data-device/

@@ -27,8 +27,8 @@ export interface PublicMeta {
 /** 工具类型：普通工具 / 交互示意图子项 / 主页功能入口 */
 export type ToolKind = 'tool' | 'diagram' | 'feature'
 
-/** 停用原因的来源：单设备覆盖 / 全局配置 */
-export type DisabledReasonSource = 'device' | 'global'
+/** 停用原因的来源：单设备覆盖 / 分组覆盖 / 全局配置 / 作息表 */
+export type DisabledReasonSource = 'device' | 'group' | 'global' | 'schedule'
 
 export interface Subject {
   id: string
@@ -179,6 +179,11 @@ export interface Device {
   versionCode: number
   channel: string
   grade: string
+  /** 班级（如 3班），与年级配合使用；后台手工维护 */
+  className: string
+  /** 所属分组；null 表示未分组 */
+  groupId: string | null
+  groupName: string
   firstSeenAt: string
   lastSeenAt: string
   totalSessions: number
@@ -201,6 +206,8 @@ export interface DeviceListResponse {
     versions: Array<{ version: string; count: number }>
     channels: Array<{ channel: string; count: number }>
     grades: Array<{ grade: string; count: number }>
+    classes: Array<{ name: string; count: number }>
+    groups: Array<{ id: string; name: string; count: number }>
   }
   activeContentVersion: number
 }
@@ -331,7 +338,7 @@ export interface FeedbackItem {
   updatedAt: string
   lastReplyAt: string | null
   closedAt: string | null
-  device: { sn: string; model: string; grade: string } | null
+  device: { sn: string; model: string; grade: string; className: string } | null
   messageCount: number
   /** 已合并到哪条反馈（GitHub 式引用合并），为空表示独立跟踪 */
   mergedInto: string | null
@@ -490,13 +497,36 @@ export interface ConfigPreview {
     tools: Record<string, {
       enabled: boolean
       reason?: string
-      source?: 'global' | 'device'
+      source?: 'global' | 'device' | 'group' | 'schedule'
       note?: string
-      /** 仅 enabled=false 时下发：override.reason || tool.disabledReason */
+      /** 仅 enabled=false 时下发：override.reason || group.reason || tool.disabledReason */
       disabledReason?: string
-      /** 停用原因文本来源：单设备原因填了就是 device，否则 global */
+      /** 停用原因文本来源：单设备 / 分组 / 全局 / 作息表 */
       disabledReasonSource?: DisabledReasonSource
     }>
+    /** 当前作息时段摘要（设置了作息表时才有） */
+    schedule?: {
+      timezone: string
+      now: string | null
+      weekday: number | null
+      date: string | null
+      activeSegment: {
+        id: string
+        name: string
+        kind: 'class' | 'break'
+        startAt: string
+        endAt: string
+      } | null
+      activeCourse?: {
+        id: string
+        name: string
+        tone: string
+        weekday: number
+        segmentId: string
+        segmentName: string
+      } | null
+      nextChangeAt: string | null
+    }
     announcements: Array<{
       id: string
       title: string
@@ -516,6 +546,7 @@ export interface ConfigPreview {
   }
   toolTitles: Record<string, string>
   deviceOverrides: number
+  groupOverrides: number
 }
 
 export interface TeamUser {
@@ -639,10 +670,14 @@ export interface DeviceOverrideTool {
   summary: string
   globalEnabled: boolean
   overrideEnabled: boolean | null
+  /** 所属分组对该工具的设置；null 表示分组未单独设置 */
+  groupEnabled: boolean | null
   effectiveEnabled: boolean
   note: string
-  /** 本设备停用原因（空串表示未填，客户端回退到全局原因） */
+  /** 本设备停用原因（空串表示未填，客户端回退到分组 / 全局原因） */
   reason: string
+  /** 分组级停用原因（空串表示未填） */
+  groupReason: string
   /** 子工具所属的父工具 id；主工具为 null */
   parentId: string | null
   kind: ToolKind
@@ -654,8 +689,83 @@ export interface DeviceOverrideTool {
 
 export interface DeviceOverrideResponse {
   sn: string
-  device: { sn: string; model: string; manufacturer: string; appVersion: string; channel: string }
+  device: {
+    sn: string
+    model: string
+    manufacturer: string
+    appVersion: string
+    channel: string
+    grade: string
+    className: string
+    groupId: string | null
+    groupName: string
+  }
+  group: { id: string | null; name: string; overrideCount: number }
   tools: DeviceOverrideTool[]
+  overrideCount: number
+  updatedAt: string | null
+}
+
+/* ------------------------------------------------------------------ */
+/* 设备分组                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface DeviceGroup {
+  id: string
+  name: string
+  description: string
+  tone: string
+  deviceCount: number
+  overrideCount: number
+  createdBy: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface DeviceGroupListResponse {
+  items: DeviceGroup[]
+  ungrouped: number
+}
+
+export interface GroupMember {
+  sn: string
+  model: string
+  manufacturer: string
+  grade: string
+  className: string
+  appVersion: string
+  lastSeenAt: string
+  status: 'online' | 'active' | 'stale'
+  groupName?: string
+}
+
+export interface DeviceGroupDetailResponse {
+  group: DeviceGroup
+  devices: GroupMember[]
+}
+
+export interface GroupOverrideTool {
+  toolId: string
+  title: string
+  subjectId: string
+  glyph: string
+  icon: string
+  summary: string
+  kind: ToolKind
+  parentId: string | null
+  globalEnabled: boolean
+  groupEnabled: boolean | null
+  effectiveEnabled: boolean
+  reason: string
+  note: string
+  disabledReasonGlobal: string
+  updatedBy: string
+  updatedAt: string | null
+}
+
+export interface GroupOverrideResponse {
+  group: DeviceGroup
+  tools: GroupOverrideTool[]
   overrideCount: number
   updatedAt: string | null
 }
@@ -783,4 +893,157 @@ export interface ContentVersionsResponse {
   diagramParents: Array<{ id: string; title: string; subjectId: string }>
   versions: ContentVersionSummary[]
   coverage: ContentCoverage
+}
+
+/* ------------------------------------------------------------------ */
+/* 作息表与分时段工具开关                                                */
+/* ------------------------------------------------------------------ */
+
+export type ScheduleSegmentKind = 'class' | 'break'
+
+export interface ScheduleSegment {
+  id: string
+  kind: ScheduleSegmentKind
+  name: string
+  startMinute: number
+  endMinute: number
+  /** ISO 星期：1=周一 … 7=周日 */
+  days: number[]
+  reason: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  startLabel: string
+  endLabel: string
+  daysLabel: string
+  ruleCounts?: { global: number; group: number }
+}
+
+export interface ScheduleCurrent {
+  segmentId: string
+  name: string
+  kind: ScheduleSegmentKind
+  startMinute: number
+  endMinute: number
+  startLabel: string
+  endLabel: string
+  startAt: string
+  endAt: string
+  reason: string
+}
+
+export interface ScheduleResponse {
+  segments: ScheduleSegment[]
+  courses: ScheduleCourse[]
+  entries: ScheduleCourseEntry[]
+  current: ScheduleCurrent | null
+  activeCourse: ScheduleActiveCourse | null
+  nextChangeAt: string | null
+  now: { time: string; weekday: number; weekdayLabel: string; date: string }
+  timezone: string
+  weekdays: string[]
+  simulated: boolean
+  defaults: { class: string; break: string }
+  totalRules: { global: number; groups: number; courses: number }
+}
+
+export interface ScheduleCourse {
+  id: string
+  name: string
+  tone: string
+  sortOrder: number
+  builtin: boolean
+  createdAt: string
+  updatedAt: string
+  usedCount?: number
+}
+
+export interface ScheduleCourseEntry {
+  weekday: number
+  segmentId: string
+  courseId: string
+  updatedAt: string
+}
+
+export interface ScheduleActiveCourse {
+  courseId: string
+  courseName: string
+  tone: string
+  weekday: number
+  segmentId: string
+  segmentName: string
+}
+
+export interface CourseToolState {
+  courseId: string
+  enabled: boolean | null
+  effectiveEnabled: boolean
+  updatedAt: string | null
+  updatedBy: string
+}
+
+export interface CourseToolRow {
+  toolId: string
+  title: string
+  subjectId: string
+  glyph: string
+  icon: string
+  summary: string
+  kind: ToolKind
+  parentId: string | null
+  baseEnabled: boolean
+  baseReason: string
+  states: Record<string, CourseToolState>
+}
+
+export interface CourseOverrideResponse {
+  courseId: string | null
+  courses: ScheduleCourse[]
+  counts: Array<{ courseId: string; disabled: number }>
+  activeCourse: ScheduleActiveCourse | null
+  tools: CourseToolRow[]
+  now: { time: string; weekday: number; weekdayLabel: string; date: string }
+  simulated: boolean
+  totalRules: number
+}
+
+export interface ScheduleToolCell {
+  segmentId: string
+  /** 分组规则：null 表示跟随 */
+  groupEnabled: boolean | null
+  /** 全局规则：null 表示该时段没有全局设置 */
+  globalEnabled: boolean | null
+  effectiveEnabled: boolean
+  updatedAt: string | null
+  updatedBy: string
+}
+
+export interface ScheduleToolRow {
+  toolId: string
+  title: string
+  subjectId: string
+  glyph: string
+  icon: string
+  summary: string
+  kind: ToolKind
+  parentId: string | null
+  baseEnabled: boolean
+  baseSource: 'global' | 'device' | 'group' | 'schedule'
+  /** 分组 / 单设备手动开关已经生效：作息表不会再改变该工具 */
+  baseLocked: boolean
+  baseReason: string
+  cells: Record<string, ScheduleToolCell>
+}
+
+export interface ScheduleOverridesResponse {
+  scope: 'global' | 'group'
+  group: { id: string; name: string; deviceCount: number } | null
+  segments: ScheduleSegment[]
+  current: ScheduleCurrent | null
+  activeBlocked: number
+  now: { time: string; weekday: number; weekdayLabel: string; date: string }
+  nextChangeAt: string | null
+  simulated: boolean
+  ruleCount: number
+  tools: ScheduleToolRow[]
 }

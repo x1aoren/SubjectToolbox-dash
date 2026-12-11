@@ -5,6 +5,7 @@ import { BrandLoader, NoPermission } from './components/shell-bits'
 import { LoginPage } from './pages/login'
 import { DashboardPage } from './pages/dashboard'
 import { DevicesPage } from './pages/devices'
+import { DeviceGroupsPage } from './pages/groups'
 import { DeviceDetailPage } from './pages/device-detail'
 import { ToolsPage } from './pages/tools'
 import { ErrorsPage } from './pages/errors'
@@ -12,6 +13,7 @@ import { EventsPage } from './pages/events'
 import { FeedbackPage } from './pages/feedback'
 import { ControlOverviewPage } from './pages/control'
 import { ControlToolsPage } from './pages/control-tools'
+import { ControlSchedulePage } from './pages/control-schedule'
 import { ControlAnnouncementsPage } from './pages/control-announcements'
 import { ControlReleasePage } from './pages/control-release'
 import { ControlHistoryPage } from './pages/control-history'
@@ -80,6 +82,14 @@ export function App(): React.JSX.Element {
                       }
                     />
                     <Route
+                      path="groups"
+                      element={
+                        <RequirePermission permission="telemetry.view">
+                          <DeviceGroupsPage />
+                        </RequirePermission>
+                      }
+                    />
+                    <Route
                       path="tools"
                       element={
                         <RequirePermission permission="telemetry.view">
@@ -118,6 +128,14 @@ export function App(): React.JSX.Element {
                       element={
                         <RequirePermission permission="config.view">
                           <ControlToolsPage />
+                        </RequirePermission>
+                      }
+                    />
+                    <Route
+                      path="schedule"
+                      element={
+                        <RequirePermission permission="config.view">
+                          <ControlSchedulePage />
                         </RequirePermission>
                       }
                     />

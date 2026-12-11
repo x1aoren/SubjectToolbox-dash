@@ -13,15 +13,17 @@
 | 模块 | 能力 |
 | --- | --- |
 | 概览 | 活跃设备 / 会话 / 工具调用 / 待处理反馈、趋势图、版本分布、工具排行、活跃时段热力图、崩溃 Top 5、最新反馈与审计动态 |
-| 遥测 · 设备 | 320 台平板的 SN、装机、在线状态、版本、年级、会话与调用次数；搜索与多维筛选；单机详情（活跃曲线、工具偏好、版本轨迹、事件、反馈、崩溃） |
+| 遥测 · 设备 | 320 台平板的 SN、装机、在线状态、版本、年级、班级、分组、会话与调用次数；搜索与多维筛选；多选批量修改年级 / 班级 / 分组；单机详情（活跃曲线、工具偏好、版本轨迹、事件、反馈、崩溃）；**删除指定设备**（连带遥测、崩溃、反馈与设备开关） |
+| 遥测 · 设备分组 | 新建 / 编辑 / 删除分组，批量加入或移出设备；**分组级工具开关**（保存即生效，优先级：单设备 > 分组 > 全局）；分组页可直接跳到分组开关 |
 | 遥测 · 工具 | 7 学科 11 个主工具的调用量、覆盖设备、占比、环比与关联崩溃；学科分布与卡片式排行（示意图子项与反馈入口不参与排行） |
 | 遥测 · 崩溃 | 按异常签名聚合、未解决/已处理流转、堆栈详情、影响设备与版本分布；一键标记处理 |
 | 遥测 · 事件流 | 原始事件分页、按事件名/工具/设备/时间筛选，props 预览；设备与工具下钻 |
-| 云端控制 | 工具开关（14 项受管控条目：11 个主工具 + 2 个示意图子项 + 意见反馈；逐项启停、最低版本、渠道、**停用原因**）、**单设备功能开关（含单设备停用原因）**、公告排期、版本策略、**内容更新（JSON / HTML 云端下发，含推送交互示意图）**、维护模式、功能开关；停用的工具在客户端仍显示（置灰并标注已停用），点击弹停用原因 |
+| 云端控制 | 工具开关（20 项受管控条目：11 个主工具 + 8 张交互示意图 + 意见反馈；逐项启停、最低版本、渠道、**停用原因**）、**全局 / 分组两种作用域**、**单设备功能开关（含单设备停用原因）**、公告排期、版本策略、**内容更新（JSON / HTML 云端下发，含推送交互示意图）**、维护模式、功能开关；停用的工具在客户端仍显示（置灰并标注已停用），点击弹停用原因 |
+| 作息表 | **课程段 / 课间段**管理：课间段可自定义名称（如大课间、午休）、支持适用星期、启用暂停与停用提示；同一星期内自动校验时间重叠；**分时段工具开关**分全局与分组两层，按「全部课间段 / 全部课程段」统一设置；**课程表**按「星期 × 课程段」填课程（默认 14 门、可自定义），并支持**课程级工具开关**（课程停用 / 课程允许）；保存即生效、不需要发布修订；换段 / 换课程 / 下课时客户端 30–60 秒内自动刷新 |
 | 草稿与发布 | 草稿保存、差异摘要、客户端生效预览（含 JSON）、发布修订、历史回滚；每次发布写入审计日志 |
-| 工具清单同步 | 客户端握手时上报自己注册的全部条目（14 项受管控条目），后台展示同步覆盖率、标题差异与未登记工具；设备级开关按同一份工具 ID 生效 |
-| 意见反馈 | 收件箱、反馈类型/状态/优先级、负责人、标签、公开回复与内部备注、删除指定留言（二次确认）、设备信息、客户端进度查询 |
-| 账号与权限 | 创建账号、内置角色与自定义角色、账号单独授权、启停、重置密码、删除；23 项权限矩阵可视化；审计日志 |
+| 工具清单同步 | 客户端握手时上报自己注册的全部条目（20 项受管控条目），后台展示同步覆盖率、标题差异与未登记工具；设备级开关按同一份工具 ID 生效 |
+| 意见反馈 | 收件箱、反馈类型/状态/优先级、负责人、标签、公开回复与内部备注、**删除整条反馈**（输入编号二次确认）、删除指定留言（二次确认）、设备信息、客户端进度查询 |
+| 账号与权限 | 创建账号、内置角色与自定义角色、账号单独授权、启停、重置密码、删除；25 项权限矩阵可视化；审计日志 |
 | 系统设置 | 工作区信息、采集与反馈开关、匿名上报、留存策略、接入密钥轮换、演示数据重建（仅开发/演示模式） |
 | 生产模式 | `STB_ENV=production`（或 `NODE_ENV=production`）：不播种演示数据、不显示演示账号、不允许重建演示数据；首次启动创建管理员与客户端密钥并写入 `data/initial-admin.txt`、`data/initial-client-key.txt`。完整步骤见 [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) |
 | 数据管理 | 按类别清除遥测事件、崩溃、反馈、工具清单同步、设备档案与审计日志；二次确认、审计留痕、清除后 VACUUM 收缩数据库 |
@@ -112,16 +114,16 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 
 | 内置角色 | 权限 |
 | --- | --- |
-| 超级管理员 `owner` | 全部 23 项 |
-| 管理员 `admin` | 概览、遥测全部（含单设备开关与导出）、配置查看/编辑/发布、内容查看/发布、反馈全部、成员与角色管理、单独授权、审计、系统设置与数据清除 |
+| 超级管理员 `owner` | 全部 25 项 |
+| 管理员 `admin` | 概览、遥测全部（含单设备 / 分组开关、设备档案与导出）、配置查看/编辑/发布、**作息表与分时段开关**、内容查看/发布、反馈全部、成员与角色管理、单独授权、审计、系统设置与数据清除 |
 | 数据分析师 `analyst` | 概览、遥测查看/导出、配置查看、内容查看、反馈查看、审计查看 |
 | 只读成员 `viewer` | 概览、遥测查看、配置查看、内容查看、反馈查看 |
 
 内置的「运营专员」已移除：存量 `operator` 账号会在启动迁移时转入等价的「内容运营」自定义角色。
 其余组合用「团队与权限 → 角色权限 → 新建角色」自行创建，也可以在「成员 → 权限」里给某个账号单独追加权限。
 
-权限点（23 项）：`dashboard.view`、`telemetry.view`、`telemetry.export`、`telemetry.manage`、`device.control`、
-`config.view`、`config.edit`、`config.publish`、`content.view`、`content.publish`、
+权限点（25 项）：`dashboard.view`、`telemetry.view`、`telemetry.export`、`telemetry.manage`、`device.control`、`device.manage`、
+`config.view`、`config.edit`、`schedule.manage`、`config.publish`、`content.view`、`content.publish`、
 `feedback.view`、`feedback.reply`、`feedback.manage`、`feedback.delete`、`users.view`、`users.manage`、`roles.manage`、`grants.manage`、
 `audit.view`、`settings.manage`、`keys.manage`、`system.purge`、`system.reset_demo`。
 完整矩阵见「团队与权限 → 角色权限」。
@@ -161,7 +163,7 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 编辑写入草稿，发布时生成一条**只追加**的修订；回滚会把旧修订内容以新修订号重新发布，历史不丢。
 `/v1/config` 会按客户端的 `version`、`channel`、`sn` 计算生效结果：
 
-- 工具：同时满足启用、渠道命中、版本 ≥ 最低版本；如果该 SN 在后台被单独设置过，**设备级开关优先**；被停用的工具在 `enabled=false` 时下发 `disabledReason` 与 `disabledReasonSource`（仅确有原因文案时），客户端据此置灰并在点击时弹窗；
+- 工具：同时满足启用、渠道命中、版本 ≥ 最低版本；如果该 SN 在后台被单独设置过，**设备级开关优先**；否则看所属分组的**分组级开关**；都没有则按全局。被停用的工具在 `enabled=false` 时下发 `disabledReason` 与 `disabledReasonSource`（`device` / `group` / `global`，仅确有原因文案时），客户端据此置灰并在点击时弹窗；
 - 公告：启用、渠道命中、在时间窗内、版本满足；
 - 内容：`content.version` 直接取自「内容更新」页当前的生效版本（1.1 起不再灰度，发布即全量）；
 - 维护模式：按时间窗计算；
@@ -203,6 +205,28 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 
 「配置概览 → 下发预览」可以切换版本、渠道与修订来源（线上/草稿），直接看到客户端会拿到的 JSON。
 
+### 设备分组与班级
+
+- **分组**：一台设备同时只属于一个分组（班级、考场、机房都可以），在「遥测数据 → 设备分组」创建，在设备列表多选后批量加入，或在分组抽屉里逐台添加 / 移出；
+- **班级**：设备档案增加「班级」字段，与年级一起显示为「高一 · 3班」；设备详情可手动修改，设备列表可多选后批量设置（不勾选的字段保持不变）；
+- **分组级工具开关**：在「云端控制 → 工具开关」切换到「分组覆盖」，选一个分组即可逐项启停并填写分组停用原因，**保存即生效、不进入草稿、不需要发布**；
+- **优先级**：单设备开关 > 分组开关 > 云端全局；设备详情会同时显示「云端默认 / 分组设置 / 本设备 / 状态」，并把开关拨回继承值即可清除单独控制；
+- **下发与刷新**：`/v1/config` 在服务端合并好分组开关；`/v1/config/revision` 的覆盖指纹同时包含设备开关、分组开关与分组变更时间，客户端 30–60 秒内就能发现变化；
+- **审计**：创建/修改/删除分组、批量调整成员、分组开关变更都会写入审计日志（`group.*`、`device.update`、`device.batch`）；
+- **删除**：分组删除只解除归属，不删设备；设备详情底部的「删除设备」会连同该设备的遥测、崩溃、反馈（含对话）、设备开关与工具清单一起删除，需勾选确认；反馈详情底部的「删除这条反馈」需要输入反馈编号二次确认，入口刻意做得不显眼。
+
+### 作息表与分时段工具开关
+
+- **作息段**：在「云端控制 → 作息表」添加**课程段**（上课 / 下课）与**课间段**；课间段名称可自定义（大课间、午休等），每个时段可设置适用星期、启用 / 暂停与停用提示；同一星期内时间重叠会被服务端拒绝；
+- **分时段开关**：按「工具 × 时段」设置，分**全局**与**分组**两层；分组规则优先于全局规则，未设置即「跟随」；
+- **统一设置**：可按「全部课间段 / 全部课程段」一次性停用或恢复（默认全部受管控条目，也可只针对某一个工具）；
+- **课程表**：在课程段上按「星期 × 课程段」填课程；默认 14 门课程（语文 / 数学 / 英语 / 物理 / 化学 / 走班 / 政治 / 地理 / 生命 / 体育 / 音乐 / 心理 / 美术 / 周测），可新增、改名、删除；课程改名按内部 id 绑定，不影响已填课程表；
+- **课程级开关**：选中课程逐工具设置「默认 / 课程停用 / 课程允许」，只在当前课程命中时生效；课程允许可抵消全局时段停用，但低于分组时段与手动开关；
+- **优先级**：单设备手动 > 分组手动 > 分组时段 > 课程 > 全局时段 > 云端全局；作息表**只做额外停用**，不会把手动停用的工具重新启用；
+- **生效与刷新**：`/v1/config` 由服务端按 Asia/Shanghai 的当前时间直接算出 `enabled`，客户端无需改动；`/v1/config/revision` 的覆盖指纹会带上当天最近的作息边界，换段 / 下课时客户端 30–60 秒内自动重拉配置；
+- **调试**：非生产环境可在接口上带 `?at=HH:mm` 或完整 ISO 时间模拟时段（控制台页面也有「模拟时间」输入），生产模式忽略该参数；
+- **审计**：作息段增删改、全局 / 分组时段开关与清空都会写入审计日志（`schedule.*`）。
+
 ### 单设备功能控制
 
 在「设备详情 → 单设备功能控制」里，可以只对一台平板停用或启用某个工具：
@@ -241,6 +265,16 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 | GET | `/api/me`、`/api/catalog`、`/api/notifications` | 登录 |
 | GET | `/api/overview?range=7\|14\|30` | `dashboard.view` |
 | GET | `/api/devices`、`/api/devices/:sn`、`/api/events` | `telemetry.view` |
+| PATCH | `/api/devices/:sn`、`/api/devices/batch` | `device.manage`（年级、班级、分组，支持批量） |
+| DELETE | `/api/devices/:sn?confirm=1` | `device.manage`（连带遥测、崩溃、反馈与设备开关） |
+| GET/POST/PATCH/DELETE | `/api/groups`、`/api/groups/:id` | `telemetry.view` / `device.manage` |
+| GET/POST/DELETE | `/api/groups/:id/devices`、`/api/groups/:id/candidates` | `telemetry.view` / `device.manage` |
+| GET/PUT/DELETE | `/api/groups/:id/overrides` | `config.view` / `device.control`（分组级开关，保存即生效） |
+| GET/POST/PATCH/DELETE | `/api/schedule`、`/api/schedule/segments`、`/api/schedule/segments/:id` | `config.view` / `schedule.manage`（作息段） |
+| GET/PUT/DELETE | `/api/schedule/overrides` | `config.view` / `schedule.manage`（分时段开关，含全局 / 分组；保存即生效） |
+| GET/POST/PATCH/DELETE | `/api/schedule/courses`、`/api/schedule/courses/:id` | `config.view` / `schedule.manage`（课程目录，删除需 `?confirm=1`） |
+| PUT/DELETE | `/api/schedule/entries` | `config.view` / `schedule.manage`（课程表填格 / 清空） |
+| GET/PUT/DELETE | `/api/schedule/course-overrides` | `config.view` / `schedule.manage`（课程级工具开关，保存即生效） |
 | GET/PUT/DELETE | `/api/devices/:sn/overrides` | `config.view` / `device.control`（PUT 可带 `reason` / `note`） |
 | GET | `/api/tools/sync`、`/api/tools/overrides/summary` | `config.view` |
 | GET | `/api/errors`、`/api/errors/detail?signature=` | `telemetry.view` |
@@ -248,6 +282,7 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 | GET | `/api/export/devices.csv`、`/api/export/events.csv` | `telemetry.export` |
 | GET | `/api/feedback`、`/api/feedback/stats`、`/api/feedback/:id` | `feedback.view` |
 | POST | `/api/feedback/:id/replies` | `feedback.reply` |
+| DELETE | `/api/feedback/:id?confirm=1` | `feedback.delete`（删除整条反馈，二次确认） |
 | DELETE | `/api/feedback/:id/messages/:messageId` | `feedback.delete`（二次确认后删除指定留言） |
 | PATCH | `/api/feedback/:id` | `feedback.manage`（可改类型、状态、优先级、负责人与标签） |
 | GET | `/api/config`、`/api/config/preview`、`/api/config/revisions` | `config.view` |
@@ -301,11 +336,11 @@ server/
   permissions.ts      权限点与内置角色
   roles.ts            自定义角色与账号单独授权的存取
   seed.ts             确定性演示数据（320 设备 / 60 天，仅开发模式）
-  routes/             auth / overview / telemetry / feedback / config / users / system / tool-sync / client
+  routes/             auth / overview / telemetry / groups / schedule / feedback / config / users / system / tool-sync / client
 web/
   src/styles.css      设计令牌、亮暗主题、组件类
   src/components/     布局、UI 套件、SVG 图表、发布对话框
-  src/pages/          17 个页面（登录、概览、遥测、控制、反馈、团队、设置、数据管理、接入文档）
+  src/pages/          19 个页面（登录、概览、遥测、设备分组、控制、作息表、反馈、团队、设置、数据管理、接入文档）
   src/lib/            会话、主题、目录上下文、请求钩子、格式化
 scripts/              dev.mjs、screenshot.mjs
 docs/screenshots/     界面截图
@@ -316,13 +351,14 @@ data/                 SQLite 数据库、上传目录与初始化 / 演示密钥
 
 开发/演示模式下，首次启动或执行 `pnpm seed` 会生成一份**确定性**的演示数据（随机种子 `20261115`）：
 
-- 320 台校园平板：SN 形如 SN-82D6734780C8，覆盖华为 / 小米 / 荣耀 / 联想 / 三星 / OPPO 等 10 种型号，分布在高一至高三；
+- 320 台校园平板：SN 形如 SN-82D6734780C8，覆盖华为 / 小米 / 荣耀 / 联想 / 三星 / OPPO 等 10 种型号，分布在高一至高三并带班级（1–6 班）；
+- 4 个演示分组（高一 1 班 / 高二 2 班 / 高三 3 班 / 期中考试考场）与 3 项分组级开关示例（电子教材、古诗词、英语语法）；
 - 60 天遥测：约 10 万条事件（会话开始/结束、工具打开/关闭、检索、崩溃），工作日活跃、周末明显下降；
 - 320 条崩溃：8 类签名，覆盖电子教材超时、词典 OOM、函数编辑器空指针、词库 I/O 等；
 - 58 条反馈：与 STB 真实功能对应（函数编辑器、汉语词典、电子教材、化学配平、深色模式等），含回复、内部备注与状态流转；
 - 版本时间线：`0.9.9`（内测，11-08 前）→ `1.0.0`（11-08 至 11-13）→ `1.1.0`（11-14 至 11-21）→ `1.1.1`（11-22 起，控制台同步升到 v1.1），与 STB 的 `Changelog.kt` 对齐；
-- 3 条云端配置修订（14 项受管控条目全部启用并带 `disabledReason`）+ 2 项未发布草稿修改（电子教材停用原因、期中考试公告）；
-- 3 个设备级开关示例（含单设备停用原因）、14 项受管控条目的客户端同步记录（320 台设备均有上报）。
+- 3 条云端配置修订（20 项受管控条目全部启用并带 `disabledReason`）+ 2 项未发布草稿修改（电子教材停用原因、期中考试公告）；
+- 3 个设备级开关示例（含单设备停用原因）、20 项受管控条目的客户端同步记录（320 台设备均有上报）。
 
 > 演示数据只在**开发/演示模式**下生成。生产模式（`STB_ENV=production`）首次启动不写任何演示数据，只创建 1 个管理员、修订 #1 与 1 把客户端密钥（见 [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md)）。
 
@@ -382,7 +418,7 @@ data/                 SQLite 数据库、上传目录与初始化 / 演示密钥
 
 ## 与 STB 的关系
 
-- 工具 ID、标题、学科配色、版本号与更新日志与 STB 仓库保持一致；工具目录共 14 项受管控条目（11 个主工具 + `biology.diagram.cell-division` / `geography.diagram.earth-rotation` / `other.feedback`），后台的「工具清单同步」以客户端上报为准；
+- 工具 ID、标题、学科配色、版本号与更新日志与 STB 仓库保持一致；工具目录共 20 项受管控条目（11 个主工具 + 8 张交互示意图 `biology.diagram.cell-division` / `geography.diagram.earth-rotation` / `cell-3d` / `atp` / `dna` / `geography.diagram.contour` / `river` / `atmos` + `other.feedback`），后台的「工具清单同步」以客户端上报为准；
 - 工具图标同样与客户端对齐：`server/catalog.ts` 的 `icon` 存 Lucide 名（`scroll-text` / `book-a` / `atom` 等），与客户端 `core/designsystem/src/main/res/drawable/ic_tool_*.xml` 是同一批线稿；控制台由 `web/src/lib/tool-icons.tsx` 的 `ToolBadge` 统一渲染（学科淡色底 + 图标），客户端换图标时两边一起改，`glyph` 只作图标缺失时的降级；
 - STB 客户端已接入本服务：SN、会话/工具事件、云端配置、设备级开关（含单设备停用原因）、主页意见反馈与按设备标识查询回复、版本提示；停用的工具/示意图子项/反馈入口在客户端**置灰不隐藏**，点击弹停用原因；客户端侧实现与节流策略见 STB 的 README；
 - 后台里的「成员」是控制台管理员账号，不是学生账号；STB 不提供学生账号体系；
