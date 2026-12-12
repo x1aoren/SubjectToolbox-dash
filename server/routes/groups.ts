@@ -13,7 +13,7 @@ import {
   setGroupOverride,
 } from '../overrides.js'
 import { deviceStatus } from './telemetry.js'
-import { deleteGroupScheduleRules } from '../schedule-domain.js'
+import { deleteGroupCourseEntries, deleteGroupScheduleRules } from '../schedule-domain.js'
 
 type Row = Record<string, unknown>
 
@@ -267,6 +267,8 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
         .run(nowIso(), id)
       // 分时段开关没有外键（全局作用域用空 group_id），显式清理
       deleteGroupScheduleRules(id)
+      // 分组课表同样没有外键：课表格子与课表模式一起清掉
+      deleteGroupCourseEntries(id)
       db().prepare('DELETE FROM device_groups WHERE id = ?').run(id)
     })
     audit(

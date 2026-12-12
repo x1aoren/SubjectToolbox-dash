@@ -268,15 +268,28 @@ CREATE TABLE IF NOT EXISTS schedule_courses (
   updated_at TEXT NOT NULL
 );
 
+/* 分组课表：group_id 为空串是「全局默认课表」，其余指向 device_groups（每个班 / 组一份） */
 CREATE TABLE IF NOT EXISTS schedule_course_entries (
+  group_id TEXT NOT NULL DEFAULT '',
   /* ISO 星期 1–7 */
   weekday INTEGER NOT NULL,
   segment_id TEXT NOT NULL,
   course_id TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (weekday, segment_id)
+  PRIMARY KEY (group_id, weekday, segment_id)
 );
 CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_entries_group ON schedule_course_entries(group_id);
+
+/* 分组的课表模式：inherit = 跟随全局默认课表；custom = 本组独立课表。
+ * 没有行等同于 inherit；切回 inherit 时保留本组已填的课程，方便再切回 custom。 */
+CREATE TABLE IF NOT EXISTS schedule_course_profiles (
+  group_id TEXT PRIMARY KEY,
+  mode TEXT NOT NULL DEFAULT 'inherit',
+  updated_by TEXT,
+  updated_by_name TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS schedule_course_tool_rules (
   course_id TEXT NOT NULL,

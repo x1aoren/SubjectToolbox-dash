@@ -134,6 +134,9 @@ export function ControlSchedulePage(): React.JSX.Element {
   const [clearBusy, setClearBusy] = useState(false)
   const [courseId, setCourseId] = useState('')
   const [entryBusy, setEntryBusy] = useState<string | null>(null)
+  const [courseScope, setCourseScope] = useState<Scope>('global')
+  const [courseGroupId, setCourseGroupId] = useState('')
+  const [profileBusy, setProfileBusy] = useState(false)
   const [courseManagerOpen, setCourseManagerOpen] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
   const [courseBusy, setCourseBusy] = useState(false)
@@ -147,10 +150,24 @@ export function ControlSchedulePage(): React.JSX.Element {
   const atQuery = at ? `&at=${encodeURIComponent(at)}` : ''
   // PUT /api/schedule/overrides 本身没有其它查询参数，模拟时间要用 ?at=
   const atOnly = at ? `?at=${encodeURIComponent(at)}` : ''
-  const courseQuery = `${courseId ? `?courseId=${encodeURIComponent(courseId)}` : '?'}${
-    at ? `${courseId ? '&' : ''}at=${encodeURIComponent(at)}` : ''
-  }`
-  const schedule = useApi<ScheduleResponse>(`/api/schedule${at ? `?at=${encodeURIComponent(at)}` : ''}`)
+  const courseGroupIdParam = courseScope === 'group' ? courseGroupId : ''
+  // 课程表切到某个班时，课程工具开关也按该班显示「当前课程」
+  const courseQuery = (() => {
+    const params = new URLSearchParams()
+    if (courseId) params.set('courseId', courseId)
+    if (at) params.set('at', at)
+    if (courseGroupIdParam) params.set('groupId', courseGroupIdParam)
+    const text = params.toString()
+    return text ? `?${text}` : ''
+  })()
+  const scheduleQuery = (() => {
+    const params = new URLSearchParams()
+    if (at) params.set('at', at)
+    if (courseGroupIdParam) params.set('groupId', courseGroupIdParam)
+    const text = params.toString()
+    return text ? `?${text}` : ''
+  })()
+  const schedule = useApi<ScheduleResponse>(`/api/schedule${scheduleQuery}`)
   const groupsApi = useApi<DeviceGroupListResponse>('/api/groups')
   const courseApi = useApi<CourseOverrideResponse>(
     `/api/schedule/course-overrides${courseQuery}`,
@@ -172,6 +189,12 @@ export function ControlSchedulePage(): React.JSX.Element {
     const first = groupsApi.data?.items[0]
     if (first) setGroupId(first.id)
   }, [scope, groupId, groupsApi.data])
+
+  useEffect(() => {
+    if (courseScope !== 'group' || courseGroupId) return
+    const first = groupsApi.data?.items[0]
+    if (first) setCourseGroupId(first.id)
+  }, [courseScope, courseGroupId, groupsApi.data])
 
   useEffect(() => {
     const list = schedule.data?.courses ?? []
@@ -198,12 +221,30 @@ export function ControlSchedulePage(): React.JSX.Element {
   const activeSegmentId = overrides.data?.current?.segmentId ?? null
   const courses = schedule.data?.courses ?? []
   const classSegments = segments.filter((segment) => segment.kind === 'class')
-  const entryMap = new Map(
-    (schedule.data?.entries ?? []).map((entry) => [
-      `${entry.weekday}:${entry.segmentId}`,
-      entry.courseId,
-    ]),
+
+  /* ---- 分班组课表：全局默认 / 各分组自己的课表 ---- */
+  const courseProfileModeById = new Map(
+    (schedule.data?.courseProfiles ?? []).map((profile) => [profile.groupId, profile.mode]),
   )
+  const courseGroup = groups.find((group) => group.id === courseGroupId) ?? null
+  const courseTableMode: 'global' | 'inherit' | 'custom' =
+    courseScope === 'global' || !courseGroupId
+      ? 'global'
+      : courseProfileModeById.get(courseGroupId) ?? 'inherit'
+  const allEntries = schedule.data?.entries ?? []
+  const defaultEntries = allEntries.filter((entry) => entry.groupId === '')
+  const groupEntries = allEntries.filter((entry) => entry.groupId === courseGroupId)
+  /** 当前正在编辑的课表：全局默认、分组的独立课表；分组跟随全局时展示全局课表（只读） */
+  const visibleEntries = courseTableMode === 'custom' ? groupEntries : defaultEntries
+  const entryMap = new Map(
+    visibleEntries.map((entry) => [`${entry.weekday}:${entry.segmentId}`, entry.courseId]),
+  )
+  const groupFilledCount = new Map<string, number>()
+  for (const entry of allEntries) {
+    if (!entry.groupId) continue
+    groupFilledCount.set(entry.groupId, (groupFilledCount.get(entry.groupId) ?? 0) + 1)
+  }
+  const totalCourseSlots = classSegments.reduce((count, segment) => count + segment.days.length, 0)
   const courseNameById = new Map(courses.map((course) => [course.id, course.name]))
   const activeCourseId = schedule.data?.activeCourse?.courseId ?? null
   const activeDay = schedule.data?.now.weekday ?? 0
@@ -488,15 +529,17 @@ export function ControlSchedulePage(): React.JSX.Element {
     setEntryBusy(key)
     try {
       await put('/api/schedule/entries', {
+        groupId: courseGroupIdParam,
         weekday,
         segmentId,
         courseId: value || null,
       })
       const courseName = courseNameById.get(value)
+      const scopeLabel = courseGroupIdParam ? `${courseGroup?.name ?? '本组'} ` : ''
       toast(
         value
-          ? `周${WEEKDAY_SHORT[weekday - 1] ?? ''}已填入「${courseName ?? '课程'}」`
-          : '已清空该课程格',
+          ? `${scopeLabel}周${WEEKDAY_SHORT[weekday - 1] ?? ''}已填入「${courseName ?? '课程'}」`
+          : `${scopeLabel}已清空该课程格`,
         'success',
       )
       schedule.reload()
@@ -511,8 +554,12 @@ export function ControlSchedulePage(): React.JSX.Element {
   const clearEntries = async (): Promise<void> => {
     setEntryBusy('__all__')
     try {
-      await del('/api/schedule/entries?confirm=1')
-      toast('已清空整周课程表', 'success')
+      await del(
+        `/api/schedule/entries?confirm=1${
+          courseGroupIdParam ? `&groupId=${encodeURIComponent(courseGroupIdParam)}` : ''
+        }`,
+      )
+      toast(courseGroupIdParam ? `已清空「${courseGroup?.name ?? '本组'}」课表` : '已清空全局默认课表', 'success')
       setClearEntriesOpen(false)
       schedule.reload()
       courseApi.reload()
@@ -520,6 +567,33 @@ export function ControlSchedulePage(): React.JSX.Element {
       toast(errorMessage(error), 'error')
     } finally {
       setEntryBusy(null)
+    }
+  }
+
+  /** 切换某个班的课表模式：独立课表（可编辑） / 跟随全局默认（只读） */
+  const changeCourseMode = async (mode: 'custom' | 'inherit'): Promise<void> => {
+    if (!courseGroupId) return
+    setProfileBusy(true)
+    try {
+      const result = await put<{ copied: number; keptEntries: number }>(
+        '/api/schedule/course-profile',
+        { groupId: courseGroupId, mode },
+      )
+      toast(
+        mode === 'custom'
+          ? `「${courseGroup?.name ?? '本组'}」已改为独立课表${
+              result.copied > 0 ? `，已从全局默认课表复制 ${result.copied} 格` : ''
+            }`
+          : `「${courseGroup?.name ?? '本组'}」已恢复跟随全局课表${
+              result.keptEntries > 0 ? `，${result.keptEntries} 格自定义课程已保留` : ''
+            }`,
+        'success',
+      )
+      reloadAll()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setProfileBusy(false)
     }
   }
 
@@ -666,7 +740,9 @@ export function ControlSchedulePage(): React.JSX.Element {
             {current
               ? `当前：${current.name}${
                   data.activeCourse ? ` · ${data.activeCourse.courseName}` : ''
-                } ${current.startLabel}–${current.endLabel}`
+                }${courseScope === 'group' && courseGroup ? `（${courseGroup.name}）` : ''} ${
+                  current.startLabel
+                }–${current.endLabel}`
               : '当前不在作息时段'}
           </Badge>
           <Badge tone="neutral">服务端 {data.now.weekdayLabel} {data.now.time}</Badge>
@@ -902,12 +978,14 @@ export function ControlSchedulePage(): React.JSX.Element {
               <BookOpen size={15} className="text-brand" /> 课程表
             </span>
           }
-          description="把课程填进课程段；同一个课程段在不同星期可以上不同课程，课间段不需要填课程。保存即生效。"
+          description="把课程填进课程段；同一个课程段在不同星期可以上不同课程，课间段不需要填课程。每个班 / 分组可以有自己的课表：默认跟随全局，改成独立后单独维护。保存即生效。"
           action={
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10.5px] text-faint">
-                已填 {data.entries.length} /{' '}
-                {classSegments.reduce((count, segment) => count + segment.days.length, 0)}
+                {courseTableMode === 'custom' && courseGroup
+                  ? `${courseGroup.name} 已填 ${visibleEntries.length}`
+                  : `已填 ${visibleEntries.length}`}{' '}
+                / {totalCourseSlots}
               </span>
               <Button
                 variant="outline"
@@ -922,14 +1000,85 @@ export function ControlSchedulePage(): React.JSX.Element {
                 variant="ghost"
                 size="xs"
                 icon={<RotateCcw size={11} />}
-                disabled={!canManage || data.entries.length === 0}
+                disabled={!canManage || visibleEntries.length === 0 || courseTableMode === 'inherit'}
                 onClick={() => setClearEntriesOpen(true)}
               >
-                清空课程表
+                {courseGroupIdParam ? '清空本班课表' : '清空课程表'}
               </Button>
             </div>
           }
         />
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+          <Segmented
+            options={[
+              { value: 'global' as Scope, label: '全局默认' },
+              { value: 'group' as Scope, label: '按班级 / 组' },
+            ]}
+            value={courseScope}
+            onChange={(value) => setCourseScope(value)}
+          />
+          {courseScope === 'group' ? (
+            <>
+              <Select
+                value={courseGroupId}
+                onChange={(event) => setCourseGroupId(event.target.value)}
+                className="h-8 w-[210px] text-[12px]"
+              >
+                {groups.length === 0 ? <option value="">还没有分组</option> : null}
+                {groups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name}
+                    {courseProfileModeById.get(group.id) === 'custom'
+                      ? ` · 独立课表（${groupFilledCount.get(group.id) ?? 0} 格）`
+                      : ' · 跟随全局'}
+                  </option>
+                ))}
+              </Select>
+              <Badge tone={courseTableMode === 'custom' ? 'brand' : 'neutral'} dot>
+                {courseTableMode === 'custom' ? '独立课表' : '跟随全局课表'}
+              </Badge>
+              {courseGroup && courseTableMode !== 'custom' ? (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  icon={<BookOpen size={11} />}
+                  disabled={!canManage || profileBusy}
+                  onClick={() => void changeCourseMode('custom')}
+                >
+                  改为独立课表（复制全局）
+                </Button>
+              ) : null}
+              {courseGroup && courseTableMode === 'custom' ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon={<CornerDownRight size={11} />}
+                  disabled={!canManage || profileBusy}
+                  onClick={() => void changeCourseMode('inherit')}
+                >
+                  恢复跟随全局
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <span className="text-[11px] text-faint">
+              所有没有独立课表的班级 / 分组都使用这份默认课表
+            </span>
+          )}
+          {courseScope === 'group' && groups.length === 0 ? (
+            <Link to="/devices/groups" className="text-[11px] text-brand underline">
+              先创建班级分组
+            </Link>
+          ) : null}
+        </div>
+
+        {courseTableMode === 'inherit' ? (
+          <div className="border-b border-line bg-warn-soft/30 px-5 py-2 text-[11.5px] leading-5 text-warn">
+            「{courseGroup?.name}」当前跟随全局默认课表（只读）。
+            改为独立课表后会先把全局课表复制一份，再单独修改，不影响其他班级。
+          </div>
+        ) : null}
         {classSegments.length === 0 ? (
           <EmptyState
             icon={<BookOpen size={18} />}
@@ -988,7 +1137,9 @@ export function ControlSchedulePage(): React.JSX.Element {
                             {applicable ? (
                               <Select
                                 value={value}
-                                disabled={!canManage || entryBusy === key}
+                                disabled={
+                                  !canManage || entryBusy === key || courseTableMode === 'inherit'
+                                }
                                 onChange={(event) =>
                                   void setEntry(day, segment.id, event.target.value)
                                 }
@@ -997,7 +1148,9 @@ export function ControlSchedulePage(): React.JSX.Element {
                                   value && 'font-medium text-ink',
                                   isNow && 'border-brand/40 bg-surface',
                                 )}
-                                aria-label={`周${WEEKDAY_SHORT[day - 1]} ${segment.name} 的课程`}
+                                aria-label={`${courseGroupIdParam ? `${courseGroup?.name ?? ''} ` : ''}周${
+                                  WEEKDAY_SHORT[day - 1]
+                                } ${segment.name} 的课程`}
                               >
                                 <option value="">—</option>
                                 {courses.map((course) => (
@@ -1018,7 +1171,9 @@ export function ControlSchedulePage(): React.JSX.Element {
               </table>
             </div>
             <div className="border-t border-line px-5 py-2.5 text-[10.5px] leading-5 text-faint">
-              当前课程
+              {courseScope === 'group' && courseGroup
+                ? `「${courseGroup.name}」当前课程`
+                : '当前课程（全局默认课表）'}
               {data.activeCourse ? (
                 <span className="mx-1 font-medium text-ink">{data.activeCourse.courseName}</span>
               ) : (
@@ -1950,7 +2105,7 @@ export function ControlSchedulePage(): React.JSX.Element {
       <Modal
         open={clearEntriesOpen}
         onClose={() => setClearEntriesOpen(false)}
-        title="清空课程表"
+        title={courseGroupIdParam ? `清空「${courseGroup?.name ?? '本组'}」课表` : '清空课程表'}
         description="只清空星期×课程段里的课程，不删除课程，也不清空课程工具开关。"
         footer={
           <>
@@ -1970,7 +2125,9 @@ export function ControlSchedulePage(): React.JSX.Element {
         }
       >
         <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-[12px] leading-5 text-muted">
-          将清空当前已经填写的 {data.entries.length} 个课程格。
+          {courseGroupIdParam
+            ? `将清空「${courseGroup?.name ?? '本组'}」独立课表里已经填写的 ${visibleEntries.length} 个课程格；其他班级与全局默认课表不受影响。`
+            : `将清空全局默认课表里已经填写的 ${visibleEntries.length} 个课程格；已改为独立课表的班级不受影响。`}
         </div>
       </Modal>
 

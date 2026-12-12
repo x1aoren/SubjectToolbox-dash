@@ -439,6 +439,8 @@ export interface EffectiveSchedule {
   groupRules?: EffectiveScheduleRuleIndex
   /** 当前课程的工具规则：toolId → rule */
   activeCourseRules?: Map<string, EffectiveScheduleRule>
+  /** 课表来源：分组独立课表 / 跟随全局 / 全局默认；客户端只做展示，旧版本会忽略 */
+  courseTable?: { groupId: string; mode: 'global' | 'inherit' | 'custom' }
   nextChangeAt?: string | null
   clock?: { time: string; weekday: number; dateKey: string }
 }
@@ -628,6 +630,7 @@ export function effectiveConfig(
                   segmentName: schedule.activeCourse.segmentName,
                 }
               : null,
+            courseTable: schedule.courseTable ?? { groupId: '', mode: 'global' },
             nextChangeAt: schedule.nextChangeAt ?? null,
           },
         }

@@ -34,12 +34,14 @@ import {
   getCourse,
   getScheduleSegment,
   listCourseEntries,
+  listCourseProfiles,
   listCourses,
   loadScheduleContext,
   minuteLabel,
   resolveScheduleNow,
   segmentJson,
   setCourseEntry,
+  setCourseProfileMode,
   setCourseRules,
   setScheduleRules,
   updateCourse,
@@ -115,8 +117,8 @@ function activeCoursePayload(context: ScheduleContext) {
 }
 
 /** 作息段 / 课程 / 当前时段 + 规则规模；控制台「作息表」页用。 */
-function schedulePayload(nowMs: number, simulated: boolean) {
-  const context = loadScheduleContext(nowMs, null)
+function schedulePayload(nowMs: number, simulated: boolean, courseGroupId = '') {
+  const context = loadScheduleContext(nowMs, courseGroupId || null)
   const counts = new Map<string, { global: number; group: number }>()
   const rows = db()
     .prepare(
@@ -134,10 +136,19 @@ function schedulePayload(nowMs: number, simulated: boolean) {
     ...segmentJson(segment),
     ruleCounts: counts.get(segment.id) ?? { global: 0, group: 0 },
   }))
+  const group = courseGroupId ? groupRow(courseGroupId) : null
   return {
     segments,
     courses: context.courses,
-    entries: context.entries,
+    /** 全部课程格（含各分组），控制台据此在「全局默认 / 各班课表」之间切换 */
+    entries: listCourseEntries(),
+    /** 各分组的课表模式；没有记录的分组等同于跟随全局 */
+    courseProfiles: listCourseProfiles(),
+    courseScope: {
+      groupId: courseGroupId,
+      groupName: group?.name ?? '',
+      mode: context.courseMode,
+    },
     current: currentPayload(context),
     activeCourse: activeCoursePayload(context),
     nextChangeAt: context.nextChangeAt,
@@ -277,6 +288,7 @@ function overridesPayload(input: {
  */
 function courseOverridesPayload(input: {
   courseId: string
+  groupId?: string
   nowMs: number
   simulated: boolean
 }) {
@@ -285,7 +297,7 @@ function courseOverridesPayload(input: {
     fail(404, 'not_found', '课程不存在')
   }
   const selected = courses.find((course) => course.id === input.courseId) ?? courses[0] ?? null
-  const context = loadScheduleContext(input.nowMs, null)
+  const context = loadScheduleContext(input.nowMs, input.groupId || null)
   const config = activeConfig()
   const version = config.release.latestVersion || '1.1.0'
   const base = effectiveConfig(
@@ -387,7 +399,10 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
     requirePermission(request, 'config.view')
     const query = request.query as Row
     const { ms, simulated } = resolveScheduleNow(query.at)
-    return schedulePayload(ms, simulated)
+    // groupId：按某个班 / 分组视角看当前时段与当前课程（不填则看全局默认课表）
+    const courseGroupId = clampText(query.groupId, 50)
+    if (courseGroupId) groupRow(courseGroupId)
+    return schedulePayload(ms, simulated, courseGroupId)
   })
 
   app.post('/api/schedule/segments', async (request) => {
@@ -589,22 +604,32 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
   app.put('/api/schedule/entries', async (request) => {
     const user = requirePermission(request, 'schedule.manage')
     const body = (request.body ?? {}) as Row
+    const groupId = clampText(body.groupId, 50)
+    const group = groupId ? groupRow(groupId) : null
     const weekday = Number(body.weekday)
     const segmentId = clampText(body.segmentId, 60)
     const courseId = body.courseId ? clampText(body.courseId, 60) : null
-    const entry = setCourseEntry({ weekday, segmentId, courseId })
+    const entry = setCourseEntry({
+      groupId,
+      weekday,
+      segmentId,
+      courseId,
+      userId: user.id,
+      userName: user.displayName,
+    })
     const segment = getScheduleSegment(segmentId)
     const course = courseId ? getCourse(courseId) : null
+    const scopeLabel = group ? `「${group.name}」课表` : '全局默认课表'
     audit(
       request,
       user,
       'schedule.entry',
-      'schedule_segment',
-      segmentId,
-      segment?.name ?? segmentId,
+      group ? 'device_group' : 'schedule_segment',
+      group ? groupId : segmentId,
+      group ? group.name : segment?.name ?? segmentId,
       entry
-        ? `周${weekday} ${segment?.name ?? segmentId} 填入「${course?.name ?? courseId}」`
-        : `清空周${weekday} ${segment?.name ?? segmentId} 的课程`,
+        ? `${scopeLabel} 周${weekday} ${segment?.name ?? segmentId} 填入「${course?.name ?? courseId}」`
+        : `${scopeLabel} 清空周${weekday} ${segment?.name ?? segmentId} 的课程`,
     )
     return { entry, entries: listCourseEntries() }
   })
@@ -613,30 +638,72 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
     const user = requirePermission(request, 'schedule.manage')
     const query = request.query as Row
     if (String(query.confirm ?? '') !== '1') {
-      fail(400, 'confirm_required', '清空课程表需要二次确认')
+      fail(400, 'confirm_required', '清空课表需要二次确认')
     }
+    const groupId = clampText(query.groupId, 50)
+    const group = groupId ? groupRow(groupId) : null
     const weekdayRaw = Number(query.weekday)
     const weekday =
       Number.isInteger(weekdayRaw) && weekdayRaw >= 1 && weekdayRaw <= 7 ? weekdayRaw : undefined
-    const removed = clearCourseEntries(weekday)
+    const removed = clearCourseEntries(groupId, weekday)
+    const scopeLabel = group ? `「${group.name}」课表` : '全局默认课表'
     audit(
       request,
       user,
       'schedule.entry',
-      'schedule_segment',
-      null,
-      weekday ? `周${weekday}课程表` : '整周课程表',
-      `清空${weekday ? `周${weekday}` : '整周'}课程表（${removed} 个格子）`,
+      group ? 'device_group' : 'schedule_segment',
+      group ? groupId : null,
+      group ? group.name : weekday ? `周${weekday}课程表` : '整周课程表',
+      `清空${scopeLabel}${weekday ? ` 周${weekday}` : '整周'}（${removed} 个格子）`,
     )
     return { ok: true, removed, entries: listCourseEntries() }
+  })
+
+  /* ------------------------- 分组课表模式 ------------------------- */
+
+  app.put('/api/schedule/course-profile', async (request) => {
+    const user = requirePermission(request, 'schedule.manage')
+    const body = (request.body ?? {}) as Row
+    const groupId = clampText(body.groupId, 50)
+    if (!groupId) fail(400, 'missing_group', '请选择要设置课表的分组')
+    const group = groupRow(groupId)
+    const mode = body.mode === 'custom' ? 'custom' : body.mode === 'inherit' ? 'inherit' : null
+    if (!mode) fail(400, 'invalid_mode', '课表模式必须是「跟随全局」或「独立课表」')
+    const { profile, copied, keptEntries } = setCourseProfileMode({
+      groupId,
+      mode,
+      userId: user.id,
+      userName: user.displayName,
+      keepEntries: true,
+    })
+    audit(
+      request,
+      user,
+      'schedule.course_profile',
+      'device_group',
+      groupId,
+      group.name,
+      mode === 'custom'
+        ? `「${group.name}」改为独立课表${copied > 0 ? `（已从全局默认课表复制 ${copied} 格）` : ''}`
+        : `「${group.name}」恢复跟随全局默认课表${keptEntries > 0 ? `，保留 ${keptEntries} 格自定义课程` : ''}`,
+    )
+    const { ms, simulated } = resolveScheduleNow((request.query as Row).at)
+    return {
+      profile,
+      copied,
+      keptEntries,
+      schedule: schedulePayload(ms, simulated, groupId),
+    }
   })
 
   app.get('/api/schedule/course-overrides', async (request) => {
     requirePermission(request, 'config.view')
     const query = request.query as Row
     const courseId = clampText(query.courseId, 60)
+    const groupId = clampText(query.groupId, 50)
+    if (groupId) groupRow(groupId)
     const { ms, simulated } = resolveScheduleNow(query.at)
-    return courseOverridesPayload({ courseId, nowMs: ms, simulated })
+    return courseOverridesPayload({ courseId, groupId, nowMs: ms, simulated })
   })
 
   app.put('/api/schedule/course-overrides', async (request) => {
@@ -675,7 +742,12 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
         : `${enabled ? '允许' : '停用'}「${course.name}」课的 ${toolNames.join('、')}（${changed} 项）`,
     )
     const { ms, simulated } = resolveScheduleNow(query.at)
-    return courseOverridesPayload({ courseId, nowMs: ms, simulated })
+    return courseOverridesPayload({
+      courseId,
+      groupId: clampText(body.groupId ?? query.groupId, 50),
+      nowMs: ms,
+      simulated,
+    })
   })
 
   app.delete('/api/schedule/course-overrides', async (request) => {
@@ -696,6 +768,11 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
       `清空「${course.name}」课的课程工具开关（${removed} 项）`,
     )
     const { ms, simulated } = resolveScheduleNow(query.at)
-    return courseOverridesPayload({ courseId, nowMs: ms, simulated })
+    return courseOverridesPayload({
+      courseId,
+      groupId: clampText(query.groupId, 50),
+      nowMs: ms,
+      simulated,
+    })
   })
 }

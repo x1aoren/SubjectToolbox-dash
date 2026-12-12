@@ -935,7 +935,15 @@ export interface ScheduleCurrent {
 export interface ScheduleResponse {
   segments: ScheduleSegment[]
   courses: ScheduleCourse[]
+  /** 全部课程格（含各分组）；空 groupId 的行属于全局默认课表 */
   entries: ScheduleCourseEntry[]
+  /** 各分组的课表模式；没有记录的分组等同于「跟随全局」 */
+  courseProfiles: ScheduleCourseProfile[]
+  courseScope: {
+    groupId: string
+    groupName: string
+    mode: 'global' | 'inherit' | 'custom'
+  }
   current: ScheduleCurrent | null
   activeCourse: ScheduleActiveCourse | null
   nextChangeAt: string | null
@@ -959,9 +967,20 @@ export interface ScheduleCourse {
 }
 
 export interface ScheduleCourseEntry {
+  /** 空串 = 全局默认课表；其余为分组 id（每个班 / 组一份课表） */
+  groupId: string
   weekday: number
   segmentId: string
   courseId: string
+  updatedAt: string
+}
+
+/** 分组课表模式：inherit 跟随全局默认课表；custom 本组独立课表。 */
+export type CourseProfileMode = 'inherit' | 'custom'
+
+export interface ScheduleCourseProfile {
+  groupId: string
+  mode: CourseProfileMode
   updatedAt: string
 }
 

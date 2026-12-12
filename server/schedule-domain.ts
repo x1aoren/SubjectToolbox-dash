@@ -54,9 +54,20 @@ export interface ScheduleCourse {
 }
 
 export interface CourseEntry {
+  /** 空串 = 全局默认课表；其余为 device_groups.id（每个班 / 组一份课表） */
+  groupId: string
   weekday: number
   segmentId: string
   courseId: string
+  updatedAt: string
+}
+
+/** 分组课表模式：inherit 跟随全局默认课表；custom 本组独立课表。 */
+export type CourseProfileMode = 'inherit' | 'custom'
+
+export interface CourseProfile {
+  groupId: string
+  mode: CourseProfileMode
   updatedAt: string
 }
 
@@ -119,7 +130,13 @@ export interface ScheduleContext {
   clock: ScheduleClock
   segments: ScheduleSegment[]
   courses: ScheduleCourse[]
+  /** 该设备 / 该分组实际生效的课程格（分组独立课表时为它自己的） */
   entries: CourseEntry[]
+  /** 生效来源：global = 全局默认课表；inherit = 分组仍跟随全局；custom = 分组独立课表 */
+  courseMode: 'global' | CourseProfileMode
+  courseGroupId: string
+  /** 与 config-domain.EffectiveSchedule.courseTable 对齐，直接透传给客户端 */
+  courseTable: { groupId: string; mode: 'global' | CourseProfileMode }
   active: ActiveSegment | null
   activeCourse: ActiveCourse | null
   globalRules: ScheduleRuleIndex
@@ -295,7 +312,11 @@ export function ensureDefaultCourses(): number {
 export function listCourses(): ScheduleCourse[] {
   const rows = db()
     .prepare(
-      `SELECT c.*, (SELECT COUNT(*) FROM schedule_course_entries e WHERE e.course_id = c.id) AS used_count
+      `SELECT c.*, (
+         SELECT COUNT(*) FROM (
+           SELECT DISTINCT e.weekday, e.segment_id FROM schedule_course_entries e WHERE e.course_id = c.id
+         )
+       ) AS used_count
        FROM schedule_courses c ORDER BY c.sort_order ASC, c.id ASC`,
     )
     .all() as unknown as CourseRow[]
@@ -366,21 +387,173 @@ export function deleteCourse(id: string): {
   return { course: existing, entries, rules }
 }
 
-export function listCourseEntries(): CourseEntry[] {
+/* ------------------------------------------------------------------ */
+/* 分组课表模式                                                        */
+/* ------------------------------------------------------------------ */
+
+interface ProfileRow {
+  group_id: string
+  mode: string
+  updated_at: string
+}
+
+function profileFromRow(row: ProfileRow): CourseProfile {
+  return {
+    groupId: row.group_id,
+    mode: row.mode === 'custom' ? 'custom' : 'inherit',
+    updatedAt: row.updated_at,
+  }
+}
+
+export function listCourseProfiles(): CourseProfile[] {
   const rows = db()
-    .prepare('SELECT weekday, segment_id, course_id, updated_at FROM schedule_course_entries')
-    .all() as Array<{
+    .prepare('SELECT group_id, mode, updated_at FROM schedule_course_profiles')
+    .all() as unknown as ProfileRow[]
+  return rows.map(profileFromRow)
+}
+
+/** 没有记录的分组默认「跟随全局默认课表」。 */
+export function courseProfileMode(groupId: string): CourseProfileMode {
+  if (!groupId) return 'custom'
+  const row = db()
+    .prepare('SELECT mode FROM schedule_course_profiles WHERE group_id = ?')
+    .get(groupId) as { mode: string } | undefined
+  return row?.mode === 'custom' ? 'custom' : 'inherit'
+}
+
+function writeProfile(
+  groupId: string,
+  mode: CourseProfileMode,
+  userId = '',
+  userName = '',
+): void {
+  db()
+    .prepare(
+      `INSERT INTO schedule_course_profiles(group_id, mode, updated_by, updated_by_name, updated_at)
+       VALUES(?,?,?,?,?)
+       ON CONFLICT(group_id) DO UPDATE SET
+         mode = excluded.mode,
+         updated_by = excluded.updated_by,
+         updated_by_name = excluded.updated_by_name,
+         updated_at = excluded.updated_at`,
+    )
+    .run(groupId, mode, userId, userName, nowIso())
+}
+
+function countGroupEntries(groupId: string): number {
+  const row = db()
+    .prepare('SELECT COUNT(*) AS n FROM schedule_course_entries WHERE group_id = ?')
+    .get(groupId) as { n: number }
+  return Number(row.n ?? 0)
+}
+
+/** 把全局默认课表整份复制成某个分组的课表（已存在同格则覆盖）。 */
+export function copyGlobalEntriesTo(groupId: string): number {
+  const at = nowIso()
+  const rows = db()
+    .prepare(
+      `SELECT weekday, segment_id, course_id FROM schedule_course_entries WHERE group_id = ''`,
+    )
+    .all() as Array<{ weekday: number; segment_id: string; course_id: string }>
+  const insert = db().prepare(
+    `INSERT INTO schedule_course_entries(group_id, weekday, segment_id, course_id, updated_at)
+     VALUES(?,?,?,?,?)
+     ON CONFLICT(group_id, weekday, segment_id) DO UPDATE SET
+       course_id = excluded.course_id,
+       updated_at = excluded.updated_at`,
+  )
+  let copied = 0
+  db().exec('BEGIN')
+  try {
+    for (const row of rows) {
+      insert.run(groupId, row.weekday, row.segment_id, row.course_id, at)
+      copied += 1
+    }
+    db().exec('COMMIT')
+  } catch (error) {
+    db().exec('ROLLBACK')
+    throw error
+  }
+  return copied
+}
+
+/**
+ * 切换分组课表模式。
+ *  - 转 custom：本组还没有任何课程格时，先把全局默认课表复制一份作为起点；
+ *  - 转 inherit：保留本组已填的课程（只是不再生效），随时可以切回来继续用。
+ */
+export function setCourseProfileMode(input: {
+  groupId: string
+  mode: CourseProfileMode
+  userId?: string
+  userName?: string
+  keepEntries?: boolean
+}): { profile: CourseProfile; copied: number; keptEntries: number } {
+  const { groupId, mode } = input
+  if (!groupId) fail(400, 'missing_group', '请选择要设置课表的分组')
+  const group = db()
+    .prepare('SELECT id FROM device_groups WHERE id = ?')
+    .get(groupId) as { id: string } | undefined
+  if (!group) fail(404, 'not_found', '分组不存在')
+
+  const previous = courseProfileMode(groupId)
+  let copied = 0
+  if (mode === 'custom' && previous !== 'custom' && countGroupEntries(groupId) === 0) {
+    copied = copyGlobalEntriesTo(groupId)
+  }
+  let keptEntries = countGroupEntries(groupId)
+  if (mode === 'inherit' && input.keepEntries === false) {
+    keptEntries = Number(
+      db()
+        .prepare('DELETE FROM schedule_course_entries WHERE group_id = ?')
+        .run(groupId).changes ?? 0,
+    )
+  }
+  writeProfile(groupId, mode, input.userId, input.userName)
+  const profile = db()
+    .prepare('SELECT group_id, mode, updated_at FROM schedule_course_profiles WHERE group_id = ?')
+    .get(groupId) as unknown as ProfileRow
+  return { profile: profileFromRow(profile), copied, keptEntries }
+}
+
+/**
+ * 分组在「首次改动课程格」时自动转成独立课表：
+ * 先把全局课表复制一份，避免只改一格后其余格子突然变空。
+ */
+export function ensureCustomProfile(groupId: string, userId = '', userName = ''): number {
+  if (!groupId || courseProfileMode(groupId) === 'custom') return 0
+  const copied = countGroupEntries(groupId) === 0 ? copyGlobalEntriesTo(groupId) : 0
+  writeProfile(groupId, 'custom', userId, userName)
+  return copied
+}
+
+export function listCourseEntries(groupId?: string | null): CourseEntry[] {
+  const rows = db()
+    .prepare(
+      `SELECT group_id, weekday, segment_id, course_id, updated_at FROM schedule_course_entries
+       ${groupId === undefined ? '' : 'WHERE group_id = ?'}`,
+    )
+    .all(...(groupId === undefined ? [] : [groupId])) as Array<{
+    group_id: string
     weekday: number
     segment_id: string
     course_id: string
     updated_at: string
   }>
   return rows.map((row) => ({
+    groupId: row.group_id ?? '',
     weekday: Number(row.weekday),
     segmentId: row.segment_id,
     courseId: row.course_id,
     updatedAt: row.updated_at,
   }))
+}
+
+/** 某台设备实际生效的课表：分组独立时用自己的，否则用全局默认。 */
+export function effectiveCourseEntries(groupId?: string | null): CourseEntry[] {
+  const group = groupId ?? ''
+  if (!group) return listCourseEntries('')
+  return courseProfileMode(group) === 'custom' ? listCourseEntries(group) : listCourseEntries('')
 }
 
 function assertCourseSlot(weekday: number, segmentId: string): ScheduleSegment {
@@ -397,29 +570,43 @@ function assertCourseSlot(weekday: number, segmentId: string): ScheduleSegment {
 }
 
 export function setCourseEntry(input: {
+  groupId?: string
   weekday: number
   segmentId: string
   courseId: string | null
+  userId?: string
+  userName?: string
 }): CourseEntry | null {
+  const groupId = (input.groupId ?? '').trim()
+  if (groupId) {
+    const group = db()
+      .prepare('SELECT id FROM device_groups WHERE id = ?')
+      .get(groupId) as { id: string } | undefined
+    if (!group) fail(404, 'not_found', '分组不存在')
+  }
   assertCourseSlot(input.weekday, input.segmentId)
   if (!input.courseId) {
     db()
-      .prepare('DELETE FROM schedule_course_entries WHERE weekday = ? AND segment_id = ?')
-      .run(input.weekday, input.segmentId)
+      .prepare(
+        'DELETE FROM schedule_course_entries WHERE group_id = ? AND weekday = ? AND segment_id = ?',
+      )
+      .run(groupId, input.weekday, input.segmentId)
     return null
   }
   if (!getCourse(input.courseId)) fail(400, 'unknown_course', '课程不存在')
+  if (groupId) ensureCustomProfile(groupId, input.userId ?? '', input.userName ?? '')
   const at = nowIso()
   db()
     .prepare(
-      `INSERT INTO schedule_course_entries(weekday, segment_id, course_id, updated_at)
-       VALUES(?,?,?,?)
-       ON CONFLICT(weekday, segment_id) DO UPDATE SET
+      `INSERT INTO schedule_course_entries(group_id, weekday, segment_id, course_id, updated_at)
+       VALUES(?,?,?,?,?)
+       ON CONFLICT(group_id, weekday, segment_id) DO UPDATE SET
          course_id = excluded.course_id,
          updated_at = excluded.updated_at`,
     )
-    .run(input.weekday, input.segmentId, input.courseId, at)
+    .run(groupId, input.weekday, input.segmentId, input.courseId, at)
   return {
+    groupId,
     weekday: input.weekday,
     segmentId: input.segmentId,
     courseId: input.courseId,
@@ -427,15 +614,26 @@ export function setCourseEntry(input: {
   }
 }
 
-export function clearCourseEntries(weekday?: number): number {
-  if (weekday === undefined) {
-    return Number(db().prepare('DELETE FROM schedule_course_entries').run().changes ?? 0)
+/** 清空课表：groupId 为空串清全局默认，否则清该分组自己的课程格。 */
+export function clearCourseEntries(groupId = '', weekday?: number): number {
+  const params: Array<string | number> = [groupId]
+  let sql = 'DELETE FROM schedule_course_entries WHERE group_id = ?'
+  if (weekday !== undefined) {
+    sql += ' AND weekday = ?'
+    params.push(weekday)
   }
-  return Number(
+  return Number(db().prepare(sql).run(...params).changes ?? 0)
+}
+
+/** 分组被删除时连带清掉它的课表与模式记录。 */
+export function deleteGroupCourseEntries(groupId: string): number {
+  const entries = Number(
     db()
-      .prepare('DELETE FROM schedule_course_entries WHERE weekday = ?')
-      .run(weekday).changes ?? 0,
+      .prepare('DELETE FROM schedule_course_entries WHERE group_id = ?')
+      .run(groupId).changes ?? 0,
   )
+  db().prepare('DELETE FROM schedule_course_profiles WHERE group_id = ?').run(groupId)
+  return entries
 }
 
 function activeCourseFor(
@@ -649,7 +847,11 @@ export function nextTransitionAt(
 export function loadScheduleContext(nowMs: number, groupId?: string | null): ScheduleContext {
   const segments = listScheduleSegments()
   const courses = listCourses()
-  const entries = listCourseEntries()
+  const courseGroupId = groupId ?? ''
+  const courseMode: 'global' | CourseProfileMode = courseGroupId
+    ? courseProfileMode(courseGroupId)
+    : 'global'
+  const entries = effectiveCourseEntries(courseGroupId)
   const clock = scheduleClock(nowMs)
   const activeHit = activeSegmentAt(segments, clock)
   const active: ActiveSegment | null = activeHit
@@ -670,6 +872,9 @@ export function loadScheduleContext(nowMs: number, groupId?: string | null): Sch
     segments,
     courses,
     entries,
+    courseMode,
+    courseGroupId,
+    courseTable: { groupId: courseGroupId, mode: courseMode },
     active,
     activeCourse,
     globalRules: loadRuleIndex('global', ''),
@@ -686,6 +891,8 @@ export function schedulePublicPayload(context: ScheduleContext) {
     now: context.clock.time,
     weekday: context.clock.weekday,
     date: context.clock.dateKey,
+    // 课表来源：分组独立课表 / 全局默认课表，便于控制台与客户端排查「这节课为什么不一样」
+    courseTable: context.courseTable,
     activeSegment: context.active
       ? {
           id: context.active.segmentId,
@@ -722,7 +929,7 @@ export function schedulePublicPayload(context: ScheduleContext) {
 export function scheduleFingerprint(nowMs: number, groupId?: string | null): ScheduleFingerprint {
   const segments = listScheduleSegments()
   const courses = listCourses()
-  const entries = listCourseEntries()
+  const entries = effectiveCourseEntries(groupId)
   const clock = scheduleClock(nowMs)
   const activeHit = activeSegmentAt(segments, clock)
   const activeCourse = activeCourseFor(segments, clock, entries, courses)
@@ -739,9 +946,18 @@ export function scheduleFingerprint(nowMs: number, groupId?: string | null): Sch
   const courseRows = db()
     .prepare('SELECT COUNT(*) AS n, MAX(updated_at) AS m FROM schedule_course_tool_rules')
     .get() as { n: number; m: string | null }
+  // 只统计「全局默认 + 本组」的课程格与模式：别的班改课表不应该惊动这台设备
   const entryRows = db()
-    .prepare('SELECT MAX(updated_at) AS m FROM schedule_course_entries')
-    .get() as { m: string | null }
+    .prepare(
+      `SELECT MAX(updated_at) AS m FROM schedule_course_entries
+       WHERE group_id = '' OR group_id = ?`,
+    )
+    .get(groupId ?? '') as { m: string | null }
+  const profileRows = groupId
+    ? (db()
+        .prepare('SELECT MAX(updated_at) AS m FROM schedule_course_profiles WHERE group_id = ?')
+        .get(groupId) as { m: string | null })
+    : { m: null }
   const courseMetaRows = db()
     .prepare('SELECT MAX(updated_at) AS m FROM schedule_courses')
     .get() as { m: string | null }
@@ -767,6 +983,7 @@ export function scheduleFingerprint(nowMs: number, groupId?: string | null): Sch
   if (groupRows.m) stamps.push(groupRows.m)
   if (courseRows.m) stamps.push(courseRows.m)
   if (entryRows.m) stamps.push(entryRows.m)
+  if (profileRows.m) stamps.push(profileRows.m)
   if (courseMetaRows.m) stamps.push(courseMetaRows.m)
   // 只取「不晚于当前时刻」的时间戳：真实环境里修改时间必然在过去，
   // 模拟时间（?at=）可能早于规则的真实修改时间，过滤后仍能按边界稳定推进。

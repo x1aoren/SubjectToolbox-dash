@@ -17,6 +17,7 @@ export interface MigrationResult {
   addedDiagramKind: boolean
   addedDeviceContentColumns: boolean
   addedDeviceGroupColumns: boolean
+  rebuiltCourseEntries: boolean
   droppedSchoolColumn: boolean
   migratedOperatorUsers: number
   revisionsNormalized: number
@@ -44,6 +45,7 @@ export function runMigrations(): MigrationResult {
     addedDiagramKind: false,
     addedDeviceContentColumns: false,
     addedDeviceGroupColumns: false,
+    rebuiltCourseEntries: false,
     droppedSchoolColumn: false,
     migratedOperatorUsers: 0,
     revisionsNormalized: 0,
@@ -128,6 +130,47 @@ export function runMigrations(): MigrationResult {
     database.exec('CREATE INDEX IF NOT EXISTS idx_devices_class ON devices(grade, class_name)')
   } catch (error) {
     console.error('[migrate] 补 devices 班级 / 分组列失败', error)
+  }
+
+  // 1b-4) schedule_course_entries 增加 group_id 维度（课程表按班 / 分组独立）
+  // SQLite 不能就地改主键，只能重建表：老库里的课程格统一落到全局课表（group_id = ''）。
+  try {
+    const columns = tableColumns('schedule_course_entries')
+    if (columns.length > 0 && !columns.includes('group_id')) {
+      database.exec('PRAGMA foreign_keys = OFF;')
+      database.exec('BEGIN')
+      try {
+        database.exec(`
+          CREATE TABLE schedule_course_entries_v2 (
+            group_id TEXT NOT NULL DEFAULT '',
+            weekday INTEGER NOT NULL,
+            segment_id TEXT NOT NULL,
+            course_id TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (group_id, weekday, segment_id)
+          )`)
+        database.exec(`
+          INSERT INTO schedule_course_entries_v2(group_id, weekday, segment_id, course_id, updated_at)
+          SELECT '', weekday, segment_id, course_id, updated_at FROM schedule_course_entries`)
+        database.exec('DROP TABLE schedule_course_entries')
+        database.exec('ALTER TABLE schedule_course_entries_v2 RENAME TO schedule_course_entries')
+        database.exec(
+          'CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id)',
+        )
+        database.exec(
+          'CREATE INDEX IF NOT EXISTS idx_schedule_entries_group ON schedule_course_entries(group_id)',
+        )
+        database.exec('COMMIT')
+        result.rebuiltCourseEntries = true
+      } catch (error) {
+        database.exec('ROLLBACK')
+        throw error
+      } finally {
+        database.exec('PRAGMA foreign_keys = ON;')
+      }
+    }
+  } catch (error) {
+    console.error('[migrate] 重建 schedule_course_entries（分组课表）失败', error)
   }
 
   // 1c) 移除 devices.school：后台只服务本校，不再区分学校
