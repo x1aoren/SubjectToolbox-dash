@@ -454,7 +454,9 @@ export function DeviceGroupsPage(): React.JSX.Element {
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-mono text-[11.5px] text-ink">{device.sn}</div>
                       <div className="truncate text-[10px] text-faint">
-                        {[device.model, device.grade, device.className].filter(Boolean).join(' · ') || '未登记型号'}
+                        {[device.model, device.studentName, device.grade, device.className]
+                          .filter(Boolean)
+                          .join(' · ') || '未登记型号'}
                         {device.groupName ? ` · 当前：${device.groupName}` : ''}
                       </div>
                     </div>
@@ -500,7 +502,9 @@ export function DeviceGroupsPage(): React.JSX.Element {
                       </Badge>
                     </div>
                     <div className="truncate text-[10px] text-faint">
-                      {[device.model, device.grade, device.className].filter(Boolean).join(' · ') || '未登记型号'}
+                      {[device.model, device.studentName, device.grade, device.className]
+                        .filter(Boolean)
+                        .join(' · ') || '未登记型号'}
                       {' · '}
                       最近 {relativeTime(device.lastSeenAt)}
                     </div>

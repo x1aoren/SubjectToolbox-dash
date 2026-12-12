@@ -64,6 +64,8 @@ export function DeviceDetailPage(): React.JSX.Element {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [profileGrade, setProfileGrade] = useState('')
   const [profileClass, setProfileClass] = useState('')
+  const [profileName, setProfileName] = useState('')
+  const [profileRemark, setProfileRemark] = useState('')
   const [profileGroupId, setProfileGroupId] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -92,8 +94,17 @@ export function DeviceDetailPage(): React.JSX.Element {
     if (!data) return
     setProfileGrade(data.device.grade)
     setProfileClass(data.device.className)
+    setProfileName(data.device.studentName)
+    setProfileRemark(data.device.remark)
     setProfileGroupId(data.device.groupId ?? '')
-  }, [data?.device.sn, data?.device.grade, data?.device.className, data?.device.groupId])
+  }, [
+    data?.device.sn,
+    data?.device.grade,
+    data?.device.className,
+    data?.device.studentName,
+    data?.device.remark,
+    data?.device.groupId,
+  ])
 
   // 云端示意图也会出现在单设备开关里，进页面时刷新目录拿到最新标题与父级
   useEffect(() => {
@@ -173,6 +184,8 @@ export function DeviceDetailPage(): React.JSX.Element {
       await patch(`/api/devices/${encodeURIComponent(sn)}`, {
         grade: profileGrade,
         className: profileClass.trim(),
+        studentName: profileName.trim(),
+        remark: profileRemark.trim(),
         groupId: profileGroupId || null,
       })
       toast('设备档案已更新', 'success')
@@ -284,7 +297,9 @@ export function DeviceDetailPage(): React.JSX.Element {
                 {[device.manufacturer, device.model].filter(Boolean).join(' ') || '未登记型号'}
               </span>
               <span>
-                · {[device.grade, device.className].filter(Boolean).join(' · ') || '未填写年级班级'}
+                ·{' '}
+                {[device.studentName, device.grade, device.className].filter(Boolean).join(' · ') ||
+                  '未填写年级班级'}
               </span>
               {device.groupName ? (
                 <span className="flex items-center gap-1 rounded-full bg-surface-3 px-1.5 py-0.5 text-muted">
@@ -322,7 +337,7 @@ export function DeviceDetailPage(): React.JSX.Element {
         <Card className="mb-3">
           <CardHeader
             title="设备档案与分组"
-            description="年级、班级由后台手工维护；分组会参与工具开关计算（优先级：单设备 > 分组 > 全局），修改后立即生效"
+            description="年级、班级、姓名与备注由后台手工维护（不会下发给客户端）；分组会参与工具开关计算（优先级：单设备 > 分组 > 全局），修改后立即生效"
             action={
               <Button
                 variant="outline"
@@ -332,6 +347,8 @@ export function DeviceDetailPage(): React.JSX.Element {
                 disabled={
                   profileGrade === device.grade &&
                   profileClass.trim() === device.className &&
+                  profileName.trim() === device.studentName &&
+                  profileRemark.trim() === device.remark &&
                   (profileGroupId || '') === (device.groupId ?? '')
                 }
                 onClick={() => void saveProfile()}
@@ -340,7 +357,7 @@ export function DeviceDetailPage(): React.JSX.Element {
               </Button>
             }
           />
-          <div className="grid gap-3 px-5 pb-4 pt-3 sm:grid-cols-3">
+          <div className="grid gap-3 px-5 pb-4 pt-3 sm:grid-cols-2 xl:grid-cols-4">
             <div>
               <div className="mb-1 text-[10px] text-faint">年级</div>
               <Input
@@ -368,6 +385,16 @@ export function DeviceDetailPage(): React.JSX.Element {
               />
             </div>
             <div>
+              <div className="mb-1 text-[10px] text-faint">姓名</div>
+              <Input
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+                maxLength={40}
+                placeholder="使用这台平板的学生"
+                className="h-8 text-[12px]"
+              />
+            </div>
+            <div>
               <div className="mb-1 flex items-center gap-1 text-[10px] text-faint">
                 <FolderTree size={10} /> 分组
               </div>
@@ -383,6 +410,16 @@ export function DeviceDetailPage(): React.JSX.Element {
                   </option>
                 ))}
               </Select>
+            </div>
+            <div className="sm:col-span-2 xl:col-span-4">
+              <div className="mb-1 text-[10px] text-faint">备注</div>
+              <Input
+                value={profileRemark}
+                onChange={(event) => setProfileRemark(event.target.value)}
+                maxLength={200}
+                placeholder="借用情况、故障、考场标记等内部说明（留空表示清空）"
+                className="h-8 text-[12px]"
+              />
             </div>
           </div>
           {overrides.data?.group && overrides.data.group.overrideCount > 0 ? (
@@ -726,6 +763,12 @@ export function DeviceDetailPage(): React.JSX.Element {
               ) : null}
               <KeyValue label="年级">{device.grade || '未填写'}</KeyValue>
               <KeyValue label="班级">{device.className || '未填写'}</KeyValue>
+              <KeyValue label="姓名">{device.studentName || '未填写'}</KeyValue>
+              <KeyValue label="备注">
+                <span className="block whitespace-pre-wrap break-words">
+                  {device.remark || '未填写'}
+                </span>
+              </KeyValue>
               <KeyValue label="分组">{device.groupName || '未分组'}</KeyValue>
               <KeyValue label="首次活跃">{formatDateTime(device.firstSeenAt)}</KeyValue>
               <KeyValue label="最近活跃">{formatDateTime(device.lastSeenAt)}</KeyValue>
@@ -875,7 +918,7 @@ export function DeviceDetailPage(): React.JSX.Element {
 
           <div className="flex items-center gap-2 px-1 text-[10.5px] text-faint">
             <Avatar name={device.manufacturer} color="#546E7A" size={18} />
-            设备上报内容不含账号、姓名等个人身份信息
+            客户端上报内容不含账号、姓名等身份信息；「姓名」「备注」由后台手工填写
           </div>
         </div>
       </div>

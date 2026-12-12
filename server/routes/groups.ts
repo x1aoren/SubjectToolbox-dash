@@ -136,6 +136,7 @@ function memberJson(row: Row) {
     manufacturer: (row.manufacturer as string) ?? '',
     grade: (row.grade as string) ?? '',
     className: (row.class_name as string) ?? '',
+    studentName: (row.student_name as string) ?? '',
     appVersion: (row.app_version as string) ?? '',
     lastSeenAt,
     status: deviceStatus(lastSeenAt),
@@ -288,8 +289,8 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
     const id = String((request.params as Row).id ?? '')
     const group = groupRow(id)
     const devices = many(
-      `SELECT sn, model, manufacturer, grade, class_name, app_version, last_seen_at
-       FROM devices WHERE group_id = ? ORDER BY grade, class_name, sn`,
+      `SELECT sn, model, manufacturer, grade, class_name, student_name, app_version, last_seen_at
+       FROM devices WHERE group_id = ? ORDER BY grade, class_name, student_name, sn`,
       id,
     ).map(memberJson)
     return { group: groupJson(group), devices }
@@ -304,12 +305,14 @@ export async function groupRoutes(app: FastifyInstance): Promise<void> {
     const conditions = ["COALESCE(d.group_id, '') <> ?"]
     const params: Array<string | number> = [id]
     if (q) {
-      conditions.push('(d.sn LIKE ? OR d.model LIKE ? OR d.grade LIKE ? OR d.class_name LIKE ?)')
+      conditions.push(
+        '(d.sn LIKE ? OR d.model LIKE ? OR d.grade LIKE ? OR d.class_name LIKE ? OR d.student_name LIKE ?)',
+      )
       const like = `%${q}%`
-      params.push(like, like, like, like)
+      params.push(like, like, like, like, like)
     }
     const rows = many(
-      `SELECT d.sn, d.model, d.manufacturer, d.grade, d.class_name, d.app_version, d.last_seen_at,
+      `SELECT d.sn, d.model, d.manufacturer, d.grade, d.class_name, d.student_name, d.app_version, d.last_seen_at,
               g.name AS group_name
        FROM devices d LEFT JOIN device_groups g ON g.id = d.group_id
        WHERE ${conditions.join(' AND ')}

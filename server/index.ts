@@ -48,7 +48,7 @@ async function main(): Promise<void> {
         [
           migration.addedReasonColumn ? 'device_tool_overrides.reason' : '',
           migration.addedDeviceContentColumns ? 'devices.content_version' : '',
-          migration.addedDeviceGroupColumns ? 'devices.class_name/group_id' : '',
+          migration.addedDeviceGroupColumns ? 'devices.class_name/student_name/remark/group_id' : '',
         ]
           .filter(Boolean)
           .join(' / ') || '无'

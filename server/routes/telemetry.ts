@@ -52,6 +52,8 @@ function deviceJson(row: Row) {
     channel: (row.channel as string) ?? '',
     grade: (row.grade as string) ?? '',
     className: (row.class_name as string) ?? '',
+    studentName: (row.student_name as string) ?? '',
+    remark: (row.remark as string) ?? '',
     groupId: (row.group_id as string | null) ?? null,
     groupName: (row.group_name as string | null) ?? '',
     firstSeenAt: row.first_seen_at as string,
@@ -108,10 +110,10 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const params: SqlValue[] = []
     if (q) {
       conditions.push(
-        '(d.sn LIKE ? OR d.model LIKE ? OR d.manufacturer LIKE ? OR d.grade LIKE ? OR d.class_name LIKE ?)',
+        '(d.sn LIKE ? OR d.model LIKE ? OR d.manufacturer LIKE ? OR d.grade LIKE ? OR d.class_name LIKE ? OR d.student_name LIKE ? OR d.remark LIKE ?)',
       )
       const like = `%${q}%`
-      params.push(like, like, like, like, like)
+      params.push(like, like, like, like, like, like, like)
     }
     if (version) {
       conditions.push('d.app_version = ?')
@@ -330,12 +332,24 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
 
   /* --------------------------- 设备档案 ----------------------------- */
 
-  /** 修改单台设备的年级 / 班级 / 分组（后台手工维护，客户端不上报）。 */
+  /** 修改单台设备的年级 / 班级 / 姓名 / 备注 / 分组（后台手工维护，客户端不上报）。 */
   app.patch('/api/devices/:sn', async (request) => {
     const user = requirePermission(request, 'device.manage')
     const sn = String((request.params as Row).sn ?? '')
-    const row = db().prepare('SELECT sn, model, grade, class_name, group_id FROM devices WHERE sn = ?').get(sn) as
-      | { sn: string; model: string; grade: string; class_name: string; group_id: string | null }
+    const row = db()
+      .prepare(
+        'SELECT sn, model, grade, class_name, student_name, remark, group_id FROM devices WHERE sn = ?',
+      )
+      .get(sn) as
+      | {
+          sn: string
+          model: string
+          grade: string
+          class_name: string
+          student_name: string
+          remark: string
+          group_id: string | null
+        }
       | undefined
     if (!row) fail(404, 'not_found', '设备不存在')
     const body = (request.body ?? {}) as Row
@@ -357,6 +371,22 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
         updates.push('class_name = ?')
         values.push(className)
         notes.push(`班级 ${row.class_name || '未填写'} → ${className || '未填写'}`)
+      }
+    }
+    if ('studentName' in body) {
+      const studentName = clampText(body.studentName, 40)
+      if (studentName !== row.student_name) {
+        updates.push('student_name = ?')
+        values.push(studentName)
+        notes.push(`姓名 ${row.student_name || '未填写'} → ${studentName || '未填写'}`)
+      }
+    }
+    if ('remark' in body) {
+      const remark = clampText(body.remark, 200)
+      if (remark !== row.remark) {
+        updates.push('remark = ?')
+        values.push(remark)
+        notes.push(`备注 ${row.remark || '未填写'} → ${remark || '未填写'}`)
       }
     }
     if ('groupId' in body) {
@@ -382,7 +412,7 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     return { ok: true }
   })
 
-  /** 批量修改年级 / 班级 / 分组：设备列表多选后调用。 */
+  /** 批量修改年级 / 班级 / 姓名 / 备注 / 分组：设备列表多选后调用。 */
   app.patch('/api/devices/batch', async (request) => {
     const user = requirePermission(request, 'device.manage')
     const body = (request.body ?? {}) as Row
@@ -412,6 +442,18 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       updates.push('class_name = ?')
       values.push(className)
       notes.push(`班级统一为「${className || '未填写'}」`)
+    }
+    if ('studentName' in body) {
+      const studentName = clampText(body.studentName, 40)
+      updates.push('student_name = ?')
+      values.push(studentName)
+      notes.push(`姓名统一为「${studentName || '未填写'}」`)
+    }
+    if ('remark' in body) {
+      const remark = clampText(body.remark, 200)
+      updates.push('remark = ?')
+      values.push(remark)
+      notes.push(`备注统一为「${remark || '未填写'}」`)
     }
     if ('groupId' in body) {
       const groupId = resolveGroupId(body.groupId)
@@ -722,7 +764,7 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     requirePermission(request, 'telemetry.export')
     const rows = many(
       `SELECT d.sn, d.model, d.manufacturer, d.os_version, d.app_version, d.channel, d.grade,
-              d.class_name, g.name AS group_name,
+              d.class_name, d.student_name, d.remark, g.name AS group_name,
               d.first_seen_at, d.last_seen_at, d.total_sessions, d.total_opens
        FROM devices d LEFT JOIN device_groups g ON g.id = d.group_id
        ORDER BY d.last_seen_at DESC`,
@@ -737,6 +779,8 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
         { key: 'channel', label: '渠道' },
         { key: 'grade', label: '年级' },
         { key: 'class_name', label: '班级' },
+        { key: 'student_name', label: '姓名' },
+        { key: 'remark', label: '备注' },
         { key: 'group_name', label: '分组' },
         { key: 'first_seen_at', label: '首次活跃(UTC)' },
         { key: 'last_seen_at', label: '最近活跃(UTC)' },

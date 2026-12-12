@@ -118,6 +118,15 @@ export function runMigrations(): MigrationResult {
       database.exec("ALTER TABLE devices ADD COLUMN class_name TEXT NOT NULL DEFAULT ''")
       result.addedDeviceGroupColumns = true
     }
+    // 姓名 / 备注：与年级班级同属设备档案，后台手工填写
+    if (columns.length > 0 && !columns.includes('student_name')) {
+      database.exec("ALTER TABLE devices ADD COLUMN student_name TEXT NOT NULL DEFAULT ''")
+      result.addedDeviceGroupColumns = true
+    }
+    if (columns.length > 0 && !columns.includes('remark')) {
+      database.exec("ALTER TABLE devices ADD COLUMN remark TEXT NOT NULL DEFAULT ''")
+      result.addedDeviceGroupColumns = true
+    }
     if (columns.length > 0 && !columns.includes('group_id')) {
       database.exec('ALTER TABLE devices ADD COLUMN group_id TEXT')
       result.addedDeviceGroupColumns = true

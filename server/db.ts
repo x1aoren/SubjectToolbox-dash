@@ -106,6 +106,10 @@ CREATE TABLE IF NOT EXISTS devices (
   grade TEXT NOT NULL DEFAULT '',
   /* 班级：与年级配合使用（如 高一 · 3班），由后台手工维护，客户端不上报 */
   class_name TEXT NOT NULL DEFAULT '',
+  /* 姓名：使用这台平板的学生 / 教师姓名，与年级班级同属「档案」字段，后台手工维护，客户端不上报 */
+  student_name TEXT NOT NULL DEFAULT '',
+  /* 备注：后台内部说明（借用情况、故障、考场标记等），客户端不上报 */
+  remark TEXT NOT NULL DEFAULT '',
   /* 所属分组；NULL 表示未分组 */
   group_id TEXT,
   /* 最近一次调整分组的时间：前台轮询据此判断是否需要重新拉取配置 */

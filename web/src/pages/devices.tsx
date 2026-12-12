@@ -57,6 +57,10 @@ export function DevicesPage(): React.JSX.Element {
   const [applyClass, setApplyClass] = useState(true)
   const [batchGrade, setBatchGrade] = useState('')
   const [batchClass, setBatchClass] = useState('')
+  const [applyName, setApplyName] = useState(false)
+  const [batchName, setBatchName] = useState('')
+  const [applyRemark, setApplyRemark] = useState(false)
+  const [batchRemark, setBatchRemark] = useState('')
   const [groupOpen, setGroupOpen] = useState(false)
   const [batchGroupId, setBatchGroupId] = useState('')
   const [saving, setSaving] = useState(false)
@@ -118,7 +122,7 @@ export function DevicesPage(): React.JSX.Element {
   }
 
   const saveProfile = async (): Promise<void> => {
-    if (!applyGrade && !applyClass) {
+    if (!applyGrade && !applyClass && !applyName && !applyRemark) {
       toast('请先勾选要修改的字段', 'info')
       return
     }
@@ -127,6 +131,8 @@ export function DevicesPage(): React.JSX.Element {
       const body: Record<string, unknown> = { sns: [...selected] }
       if (applyGrade) body.grade = batchGrade
       if (applyClass) body.className = batchClass.trim()
+      if (applyName) body.studentName = batchName.trim()
+      if (applyRemark) body.remark = batchRemark.trim()
       const result = await patch<{ changed: number }>('/api/devices/batch', body)
       toast(`已更新 ${result.changed} 台设备的档案`, 'success')
       setProfileOpen(false)
@@ -188,7 +194,7 @@ export function DevicesPage(): React.JSX.Element {
           <SearchInput
             value={q}
             onChange={setQ}
-            placeholder="搜索 SN、型号、年级或班级"
+            placeholder="搜索 SN、型号、姓名或班级"
             className="w-full sm:w-[248px]"
           />
           <Select value={version} onChange={(event) => setVersion(event.target.value)} className="w-[126px]">
@@ -284,12 +290,16 @@ export function DevicesPage(): React.JSX.Element {
             onClick={() => {
               setApplyGrade(false)
               setApplyClass(true)
+              setApplyName(false)
+              setApplyRemark(false)
               setBatchGrade('')
               setBatchClass('')
+              setBatchName('')
+              setBatchRemark('')
               setProfileOpen(true)
             }}
           >
-            批量修改年级 / 班级
+            批量修改档案
           </Button>
           <Button
             variant="outline"
@@ -411,8 +421,31 @@ export function DevicesPage(): React.JSX.Element {
                             </div>
                           </td>
                           <td>
-                            <div className="text-[12px] text-ink">
-                              {[device.grade, device.className].filter(Boolean).join(' · ') || '未填写'}
+                            <div className="max-w-[210px] space-y-0.5">
+                              {device.studentName ? (
+                                <div className="truncate text-[12px] font-medium text-ink">
+                                  {device.studentName}
+                                </div>
+                              ) : null}
+                              <div
+                                className={cn(
+                                  'truncate',
+                                  device.studentName
+                                    ? 'text-[11px] text-muted'
+                                    : 'text-[12px] text-ink',
+                                )}
+                              >
+                                {[device.grade, device.className].filter(Boolean).join(' · ') ||
+                                  '未填写年级班级'}
+                              </div>
+                              {device.remark ? (
+                                <div
+                                  className="truncate text-[10px] text-faint"
+                                  title={device.remark}
+                                >
+                                  {device.remark}
+                                </div>
+                              ) : null}
                             </div>
                           </td>
                           <td>
@@ -482,7 +515,8 @@ export function DevicesPage(): React.JSX.Element {
 
       <div className="mt-3 text-[10.5px] text-faint">
         设备 SN 由客户端从硬件序列号或系统安装标识生成，统一用作遥测、配置与反馈的主键；
-        年级、班级与分组由后台维护，分组可单独下发工具开关（优先级：单设备 &gt; 分组 &gt; 全局）。
+        年级、班级、姓名、备注与分组由后台维护（都不会下发给客户端），分组可单独下发工具开关
+        （优先级：单设备 &gt; 分组 &gt; 全局）。
       </div>
 
       <Modal
@@ -501,7 +535,7 @@ export function DevicesPage(): React.JSX.Element {
           </>
         }
       >
-        <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <label className="flex items-start gap-2 rounded-xl border border-line p-3">
             <input
               type="checkbox"
@@ -541,6 +575,44 @@ export function DevicesPage(): React.JSX.Element {
                 onChange={(event) => setBatchClass(event.target.value)}
                 placeholder="例如 3班、创新班；留空表示清空"
                 maxLength={20}
+                className="mt-1.5 h-8 text-[12px]"
+              />
+            </span>
+          </label>
+          <label className="flex items-start gap-2 rounded-xl border border-line p-3">
+            <input
+              type="checkbox"
+              checked={applyName}
+              onChange={(event) => setApplyName(event.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]"
+            />
+            <span className="flex-1">
+              <span className="block text-[12.5px] font-medium text-ink">修改姓名</span>
+              <Input
+                value={batchName}
+                disabled={!applyName}
+                onChange={(event) => setBatchName(event.target.value)}
+                placeholder="例如 张三；会覆盖所选设备的姓名"
+                maxLength={40}
+                className="mt-1.5 h-8 text-[12px]"
+              />
+            </span>
+          </label>
+          <label className="flex items-start gap-2 rounded-xl border border-line p-3">
+            <input
+              type="checkbox"
+              checked={applyRemark}
+              onChange={(event) => setApplyRemark(event.target.checked)}
+              className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]"
+            />
+            <span className="flex-1">
+              <span className="block text-[12.5px] font-medium text-ink">修改备注</span>
+              <Input
+                value={batchRemark}
+                disabled={!applyRemark}
+                onChange={(event) => setBatchRemark(event.target.value)}
+                placeholder="例如 期中考试考场；留空表示清空"
+                maxLength={200}
                 className="mt-1.5 h-8 text-[12px]"
               />
             </span>

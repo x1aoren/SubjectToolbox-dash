@@ -181,6 +181,10 @@ export interface Device {
   grade: string
   /** 班级（如 3班），与年级配合使用；后台手工维护 */
   className: string
+  /** 姓名（使用这台平板的学生 / 教师）；后台手工维护，客户端不上报 */
+  studentName: string
+  /** 备注（借用情况、故障等内部说明）；后台手工维护，客户端不上报 */
+  remark: string
   /** 所属分组；null 表示未分组 */
   groupId: string | null
   groupName: string
@@ -733,6 +737,7 @@ export interface GroupMember {
   manufacturer: string
   grade: string
   className: string
+  studentName: string
   appVersion: string
   lastSeenAt: string
   status: 'online' | 'active' | 'stale'
