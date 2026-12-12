@@ -344,6 +344,10 @@ export interface FeedbackItem {
   closedAt: string | null
   device: { sn: string; model: string; grade: string; className: string } | null
   messageCount: number
+  /** 学生补充说明的次数（不含提交时的原始描述） */
+  supplementCount: number
+  /** 现在是否轮到学生补充说明（最后一条公开发言来自管理员） */
+  supplementOpen: boolean
   /** 已合并到哪条反馈（GitHub 式引用合并），为空表示独立跟踪 */
   mergedInto: string | null
   mergedIntoNumber: string | null
@@ -361,6 +365,8 @@ export interface FeedbackMessage {
   authorColor: string | null
   body: string
   internal: boolean
+  /** 学生提交原始描述之后的追问（客户端「补充说明」），控制台单独标记 */
+  supplement: boolean
   createdAt: string
 }
 

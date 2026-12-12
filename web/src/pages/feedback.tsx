@@ -142,6 +142,15 @@ export function FeedbackPage(): React.JSX.Element {
   const canManage = can('feedback.manage')
   const canDeleteMessage = can('feedback.delete')
 
+  // 对话轮次：最后一条公开发言是谁，决定「等学生补充」还是「等我们回复」
+  const lastSpeaker = useMemo(() => {
+    const spoken = messages.filter(
+      (message) =>
+        !message.internal && (message.authorType === 'user' || message.authorType === 'staff'),
+    )
+    return spoken.length > 0 ? spoken[spoken.length - 1]! : null
+  }, [messages])
+
   const unassigned = useMemo(
     () => staff.find((member) => member.id === feedback?.assigneeId),
     [staff, feedback?.assigneeId],
@@ -442,6 +451,9 @@ export function FeedbackPage(): React.JSX.Element {
                           <Badge tone="violet">已合并 #{item.mergedIntoNumber}</Badge>
                         ) : null}
                         {item.mergedCount > 0 ? <Badge tone="neutral">+{item.mergedCount}</Badge> : null}
+                        {item.supplementCount > 0 ? (
+                          <Badge tone="blue">补充 {item.supplementCount}</Badge>
+                        ) : null}
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-faint">
                         <span className="font-mono">#{item.number}</span>
@@ -546,7 +558,7 @@ export function FeedbackPage(): React.JSX.Element {
                   内部备注
                 </button>
                 <span className="ml-auto text-[10px] text-faint">
-                  {internal ? '仅控制台成员可见' : '会同步到客户端反馈详情'}
+                  {internal ? '仅控制台成员可见' : '回复后学生可在客户端继续补充说明'}
                 </span>
               </div>
               <div className="flex items-end gap-2">
@@ -832,10 +844,35 @@ export function FeedbackPage(): React.JSX.Element {
 
             {/* 对话 */}
             <div className="mt-5">
-              <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-faint">
+              <div className="mb-3 flex flex-wrap items-center gap-2 text-[11px] font-medium uppercase tracking-wide text-faint">
                 <MessageSquare size={12} />
                 对话记录
                 <span className="text-[10px] normal-case tracking-normal text-faint">（{messages.length} 条）</span>
+                {feedback.supplementCount > 0 ? (
+                  <span className="rounded bg-blue-soft px-1.5 py-0.5 text-[9.5px] normal-case tracking-normal text-info">
+                    学生补充 {feedback.supplementCount} 次
+                  </span>
+                ) : null}
+                {lastSpeaker ? (
+                  <span
+                    className={cn(
+                      'ml-auto flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] normal-case tracking-normal',
+                      lastSpeaker.authorType === 'staff'
+                        ? 'bg-surface-2 text-faint'
+                        : 'bg-warn-soft text-warn',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'h-1.5 w-1.5 rounded-full',
+                        lastSpeaker.authorType === 'staff' ? 'bg-positive' : 'bg-warn',
+                      )}
+                    />
+                    {lastSpeaker.authorType === 'staff'
+                      ? '已回复，等学生补充'
+                      : '学生已补充，等你回复'}
+                  </span>
+                ) : null}
               </div>
               <div className="space-y-3.5">
                 {messages.map((message) => {
@@ -870,6 +907,11 @@ export function FeedbackPage(): React.JSX.Element {
                           )}
                         >
                           <span className="font-medium text-ink">{message.authorName}</span>
+                          {message.supplement ? (
+                            <span className="rounded bg-blue-soft px-1 py-0.5 text-[9px] text-info">
+                              补充说明
+                            </span>
+                          ) : null}
                           {isInternal ? (
                             <span className="rounded bg-warn-soft px-1 py-0.5 text-[9px] text-warn">内部备注</span>
                           ) : null}
@@ -925,7 +967,7 @@ export function FeedbackPage(): React.JSX.Element {
 
             <div className="mt-5 flex items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 py-2 text-[10.5px] text-faint">
               <UserRound size={12} />
-              用户侧只能看到公开回复；内部备注不会同步到客户端。
+              用户侧只能看到公开回复；内部备注不会同步到客户端。学生在你回复后可以补充说明，补充后会重新打开这条反馈。
             </div>
           </div>
         ) : (

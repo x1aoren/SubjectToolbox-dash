@@ -27,6 +27,7 @@ import {
   WEEKDAY_LABELS,
 } from '../schedule-domain.js'
 import { allow } from '../rate-limit.js'
+import { canUserSupplement } from '../feedback-thread.js'
 
 type Row = Record<string, unknown>
 
@@ -130,6 +131,8 @@ function feedbackPublic(row: Row) {
     updatedAt: row.updated_at as string,
     mergedInto: mergedInto || null,
     linked,
+    // 客户端据此决定「补充说明」输入框是否可用，以及提示语
+    canSupplement: canUserSupplement(String(row.id), row.merged_into ? String(row.merged_into) : null),
     messages: messages.map((message) => ({
       authorType: message.author_type as string,
       authorName: message.author_name as string,
@@ -756,6 +759,13 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     return { feedback: feedbackPublic(row) }
   })
 
+  /**
+   * 学生「补充说明」：对话式的第二轮及以后发言。
+   *
+   * 只有管理员公开回复之后才放开——补充说明是追问窗口，不是随手再发一条。
+   * 学生补充完这一轮就收口，要等管理员再次回复才能继续。
+   * 内部备注不算回复，系统流转记录也不算。
+   */
   app.post('/v1/feedback/:id/replies', async (request) => {
     authorizeClient(request, 'feedback')
     const id = String((request.params as Row).id)
@@ -765,8 +775,19 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     if (!body.sn || row.sn !== body.sn) {
       fail(403, 'forbidden', '只能回复本设备提交的反馈')
     }
+    const sn = String(row.sn)
+    if (!allow(`fbs:${sn}`, 30, 3_600_000)) {
+      fail(429, 'too_many_requests', '补充说明提交过于频繁，请稍后再试')
+    }
+    if (!canUserSupplement(id, row.merged_into ? String(row.merged_into) : null)) {
+      fail(
+        409,
+        'supplement_locked',
+        '管理员回复后才能继续补充说明；这一轮已经说完了，等下次回复再来补充。',
+      )
+    }
     const content = clampText(body.body, 2000)
-    if (content.length < 1) fail(400, 'invalid_content', '回复内容不能为空')
+    if (content.length < 1) fail(400, 'invalid_content', '补充说明不能为空')
     const at = nowIso()
     db()
       .prepare(
@@ -781,11 +802,17 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
         `UPDATE feedback SET status = ?, closed_at = NULL, last_reply_at = ?, updated_at = ? WHERE id = ?`,
       )
       .run(reopened ? 'pending' : String(row.status), at, at, id)
+    if (merged) {
+      // 合并后的进度跟目标反馈走：把目标也顶到「最近更新」，控制台才能及时看到这条补充
+      db()
+        .prepare('UPDATE feedback SET updated_at = ? WHERE id = ?')
+        .run(at, String(row.merged_into))
+    }
     if (reopened) {
       db()
         .prepare(
           `INSERT INTO feedback_messages(feedback_id, author_type, author_id, author_name, body, internal, created_at)
-           VALUES(?,'system',NULL,'系统','用户追加回复，反馈已重新打开',0,?)`,
+           VALUES(?,'system',NULL,'系统','用户补充说明，反馈已重新打开',0,?)`,
         )
         .run(id, at)
     }

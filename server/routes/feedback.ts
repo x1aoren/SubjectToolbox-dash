@@ -4,6 +4,7 @@ import { can } from '../permissions.js'
 import { db, nowIso } from '../db.js'
 import { audit, clampText, fail, paged, pagination } from '../http.js'
 import { TOOL_BY_ID } from '../catalog.js'
+import { canUserSupplement, resolveMergeRoot } from '../feedback-thread.js'
 
 type Row = Record<string, unknown>
 type SqlValue = string | number | null
@@ -75,6 +76,7 @@ interface FeedbackRow {
   device_class: string | null
   assignee_name: string | null
   message_count: number
+  supplement_count: number
   merged_count: number
   target_title: string | null
   target_status: string | null
@@ -125,6 +127,9 @@ function feedbackJson(row: FeedbackRow) {
         }
       : null,
     messageCount: num(row.message_count),
+    // 对话轮次：学生补充过几次 + 现在是不是轮到他补充
+    supplementCount: num(row.supplement_count),
+    supplementOpen: canUserSupplement(row.id, row.merged_into),
   }
 }
 
@@ -133,48 +138,42 @@ const LIST_SELECT = `
          u.display_name AS assignee_name,
          t.title AS target_title, t.status AS target_status,
          (SELECT COUNT(*) FROM feedback_messages m WHERE m.feedback_id = f.id) AS message_count,
+         (SELECT CASE WHEN COUNT(*) > 1 THEN COUNT(*) - 1 ELSE 0 END FROM feedback_messages m
+           WHERE m.feedback_id = f.id AND m.author_type = 'user' AND m.internal = 0) AS supplement_count,
          (SELECT COUNT(*) FROM feedback child WHERE child.merged_into = f.id) AS merged_count
   FROM feedback f
   LEFT JOIN devices d ON d.sn = f.sn
   LEFT JOIN users u ON u.id = f.assignee_id
   LEFT JOIN feedback t ON t.id = f.merged_into`
 
-/** 沿合并链找到最终目标，顺手挡掉环形链接。 */
-function resolveMergeRoot(id: string): string {
-  let current = id
-  for (let depth = 0; depth < 8; depth += 1) {
-    const row = one<{ merged_into: string | null }>(
-      'SELECT merged_into FROM feedback WHERE id = ?',
-      current,
-    )
-    if (!row) return current
-    const next = row.merged_into ? String(row.merged_into) : ''
-    if (!next || next === current) return current
-    current = next
-  }
-  return current
-}
-
 function detail(request: FastifyRequest, id: string) {
   const user = requirePermission(request, 'feedback.view')
   const row = db().prepare(`${LIST_SELECT} WHERE f.id = ?`).get(id) as unknown as FeedbackRow | undefined
   if (!row) fail(404, 'not_found', '反馈不存在')
   const revealInternal = can(user, 'feedback.reply')
+  let userMessageSeen = 0
   const messages = many(
     `SELECT m.*, u.avatar_color AS author_color FROM feedback_messages m
      LEFT JOIN users u ON u.id = m.author_id
      WHERE m.feedback_id = ? ${revealInternal ? '' : 'AND m.internal = 0'}
      ORDER BY m.created_at ASC, m.id ASC`,
     id,
-  ).map((message) => ({
-    id: num(message.id),
-    authorType: message.author_type as string,
-    authorName: message.author_name as string,
-    authorColor: (message.author_color as string) ?? null,
-    body: message.body as string,
-    internal: num(message.internal) === 1,
-    createdAt: message.created_at as string,
-  }))
+  ).map((message) => {
+    // 第一条 user 留言是提交时的原始描述，之后的 user 留言都是「补充说明」
+    const authorType = message.author_type as string
+    const isUser = authorType === 'user'
+    if (isUser) userMessageSeen += 1
+    return {
+      id: num(message.id),
+      authorType,
+      authorName: message.author_name as string,
+      authorColor: (message.author_color as string) ?? null,
+      body: message.body as string,
+      internal: num(message.internal) === 1,
+      supplement: isUser && userMessageSeen > 1,
+      createdAt: message.created_at as string,
+    }
+  })
   return { feedback: feedbackJson(row), messages }
 }
 

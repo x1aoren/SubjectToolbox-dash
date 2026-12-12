@@ -61,8 +61,16 @@ function unreadCounts(
   const feedback = Number(
     (
       db()
-        .prepare('SELECT COUNT(*) AS n FROM feedback WHERE created_at > ?')
-        .get(read.feedbackSeenAt) as { n: number }
+        // 新反馈算未读；学生后来补的「补充说明」也算——它是在等你回复，不该被红点漏掉。
+        // 提交时那条原始描述和 feedback.created_at 同一时间戳，用 strict > 把它排除掉。
+        .prepare(
+          `SELECT COUNT(*) AS n FROM feedback f
+           WHERE f.created_at > ?
+              OR EXISTS (SELECT 1 FROM feedback_messages m
+                         WHERE m.feedback_id = f.id AND m.author_type = 'user' AND m.internal = 0
+                           AND m.created_at > ? AND m.created_at > f.created_at)`,
+        )
+        .get(read.feedbackSeenAt, read.feedbackSeenAt) as { n: number }
     ).n,
   )
   return { activity, feedback, total: activity + feedback }
