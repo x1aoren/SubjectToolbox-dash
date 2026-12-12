@@ -28,6 +28,7 @@ import { BrandMark } from './brand'
 
 function SidebarNav({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
   const { can } = useAuth()
+  const location = useLocation()
   const notifications = useApi<NotificationsResponse>('/api/notifications')
   const unreadFeedback = notifications.data?.unread.feedback ?? 0
 
@@ -46,32 +47,63 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }): React.JSX.Elem
           <div key={group.label}>
             <div className="nav-group-label">{group.label}</div>
             {items.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={onNavigate}
-                className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
-              >
-                {({ isActive }) => (
-                  <>
-                    <item.icon
-                      size={16}
-                      strokeWidth={isActive ? 1.9 : 1.7}
-                      className={isActive ? 'text-brand' : 'text-faint'}
-                    />
-                    <span className="flex-1 truncate">{item.label}</span>
-                    {item.to === '/feedback' && can('feedback.view') && unreadFeedback > 0 ? (
-                      <span
-                        className="num rounded-full bg-danger-soft px-1.5 text-[10px] font-medium leading-[17px] text-danger"
-                        title={`${unreadFeedback} 条新反馈`}
-                      >
-                        {unreadFeedback}
-                      </span>
-                    ) : null}
-                  </>
-                )}
-              </NavLink>
+              <div key={item.to}>
+                <NavLink
+                  to={item.to}
+                  end={item.end}
+                  onClick={onNavigate}
+                  className={({ isActive }) => cn('nav-item', isActive && 'nav-item-active')}
+                >
+                  {({ isActive }) => (
+                    <>
+                      <item.icon
+                        size={16}
+                        strokeWidth={isActive ? 1.9 : 1.7}
+                        className={isActive ? 'text-brand' : 'text-faint'}
+                      />
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {item.to === '/feedback' && can('feedback.view') && unreadFeedback > 0 ? (
+                        <span
+                          className="num rounded-full bg-danger-soft px-1.5 text-[10px] font-medium leading-[17px] text-danger"
+                          title={`${unreadFeedback} 条新反馈`}
+                        >
+                          {unreadFeedback}
+                        </span>
+                      ) : null}
+                    </>
+                  )}
+                </NavLink>
+                {item.children && item.children.length > 0 ? (
+                  <div className="mb-1 mt-0.5 pl-[26px]">
+                    {item.children.map((child) => {
+                      const onThisPage = location.pathname === item.to
+                      // 没带 #hash 时（刚进页面）默认高亮第一项，避免「全部未选中」
+                      const hash = location.hash.replace('#', '')
+                      const active =
+                        onThisPage && (hash ? hash === child.hash : child.hash === item.children![0]!.hash)
+                      return (
+                        <NavLink
+                          key={child.to}
+                          to={child.to}
+                          onClick={onNavigate}
+                          className={cn(
+                            'relative flex h-[26px] items-center truncate rounded-md pl-2.5 pr-2 text-[11.5px] transition-colors',
+                            active ? 'text-brand-strong' : 'text-faint hover:text-ink',
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              'absolute left-0 top-1/2 h-[13px] w-px -translate-y-1/2 rounded-full',
+                              active ? 'bg-brand' : 'bg-line',
+                            )}
+                          />
+                          <span className={active ? 'font-medium' : undefined}>{child.label}</span>
+                        </NavLink>
+                      )
+                    })}
+                  </div>
+                ) : null}
+              </div>
             ))}
           </div>
         )

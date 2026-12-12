@@ -23,6 +23,14 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
+export interface NavChild {
+  /** 带 #锚点 的完整路径，导航后由页面自己滚动到对应区块 */
+  to: string
+  label: string
+  /** 页面内区块 id，用于高亮当前区块 */
+  hash: string
+}
+
 export interface NavItem {
   to: string
   label: string
@@ -30,6 +38,8 @@ export interface NavItem {
   permission?: string
   end?: boolean
   description?: string
+  /** 二级导航：同一页面里的分区块快捷入口 */
+  children?: NavChild[]
 }
 
 export interface NavGroup {
@@ -115,6 +125,12 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CalendarClock,
         permission: 'config.view',
         description: '课程段 / 课间段与分时段工具开关',
+        children: [
+          { to: '/control/schedule#segments', label: '作息段', hash: 'segments' },
+          { to: '/control/schedule#course', label: '课程表', hash: 'course' },
+          { to: '/control/schedule#overrides', label: '分时段工具开关', hash: 'overrides' },
+          { to: '/control/schedule#course-rules', label: '课程工具开关', hash: 'course-rules' },
+        ],
       },
       {
         to: '/control/announcements',

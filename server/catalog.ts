@@ -62,6 +62,7 @@ export type ToolIconName =
   | 'orbit'
   | 'library'
   | 'sigma'
+  | 'calendar-days'
   | 'mail'
 
 export interface Tool {
@@ -182,6 +183,15 @@ export const TOOLS: Tool[] = [
     glyph: '公',
     icon: 'sigma',
     weight: 8,
+  },
+  {
+    id: 'other.timetable',
+    subjectId: 'other',
+    title: '课程表',
+    summary: '本班作息与课程 · 可看其他班级',
+    glyph: '表',
+    icon: 'calendar-days',
+    weight: 9,
   },
   /* ---- 契约第 1 节：纳入后台管控的子工具 / 功能入口（weight 0，排在末尾） ---- */
   {

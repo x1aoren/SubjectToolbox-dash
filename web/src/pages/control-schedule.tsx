@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
   AlarmClock,
   BookOpen,
@@ -8,8 +8,10 @@ import {
   CornerDownRight,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react'
 import { errorMessage, useAuth, useCatalog, useToast } from '../lib/app-context'
@@ -54,6 +56,17 @@ const KIND_META: Record<ScheduleSegmentKind, { label: string; tone: Tone; hint: 
   class: { label: '课程段', tone: 'blue', hint: '上课时间，如 08:00–08:45' },
   break: { label: '课间段', tone: 'amber', hint: '课间 / 午休，可自定义名称' },
 }
+
+/**
+ * 本页的四个区块：左侧二级导航与右侧快速跳转共用这份清单，
+ * id 必须与页面里的锚点、`lib/nav.ts` 的子导航保持一致。
+ */
+const SECTIONS: Array<{ id: string; label: string; hint: string; icon: typeof BookOpen }> = [
+  { id: 'segments', label: '作息段', hint: '课程段 / 课间段', icon: CalendarClock },
+  { id: 'course', label: '课程表', hint: '每个班一份课表', icon: BookOpen },
+  { id: 'overrides', label: '分时段开关', hint: '工具 × 时段', icon: SlidersHorizontal },
+  { id: 'course-rules', label: '课程工具开关', hint: '工具 × 课程', icon: Power },
+]
 
 interface SegmentDraft {
   id?: string
@@ -112,8 +125,11 @@ export function ControlSchedulePage(): React.JSX.Element {
   const { can, meta } = useAuth()
   const { toolById, reloadCatalog } = useCatalog()
   const { toast } = useToast()
+  const location = useLocation()
+  const navigate = useNavigate()
   const canManage = can('schedule.manage')
   const devMode = Boolean(meta && !meta.production)
+  const [activeSection, setActiveSection] = useState(SECTIONS[0]!.id)
 
   const [at, setAt] = useState('')
   const [scope, setScope] = useState<Scope>('global')
@@ -203,6 +219,56 @@ export function ControlSchedulePage(): React.JSX.Element {
       setCourseId(list[0]!.id)
     }
   }, [schedule.data, courseId])
+
+  /** 右侧快速跳转：滚到区块并同步 hash，刷新后仍停在同一块 */
+  const jumpTo = (id: string): void => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setActiveSection(id)
+    if (location.hash !== `#${id}`) navigate(`/control/schedule#${id}`, { replace: true })
+  }
+
+  // 从左侧二级导航进入时按 hash 定位；同一 hash 反复点击由 jumpTo 负责
+  useEffect(() => {
+    if (!schedule.data) return
+    const id = location.hash.replace('#', '')
+    if (!id) return
+    const element = document.getElementById(id)
+    if (!element) return
+    element.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setActiveSection(id)
+  }, [location.hash, schedule.data])
+
+  // 右侧跳转按钮在滚动时高亮当前区块：取「最后一个已经滚过顶部的区块」，
+  // 比 IntersectionObserver 更稳（区块很高时也不会因为只露出一角就跳来跳去）。
+  useEffect(() => {
+    if (!schedule.data) return
+    let frame = 0
+    const measure = (): void => {
+      frame = 0
+      const offset = 96
+      let current = SECTIONS[0]!.id
+      for (const section of SECTIONS) {
+        const element = document.getElementById(section.id)
+        if (!element) continue
+        if (element.getBoundingClientRect().top - offset <= 0) current = section.id
+      }
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+      setActiveSection(atBottom ? SECTIONS[SECTIONS.length - 1]!.id : current)
+    }
+    const onScroll = (): void => {
+      if (frame) return
+      frame = window.requestAnimationFrame(measure)
+    }
+    measure()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [schedule.data])
 
   // 当前时段每 30 秒刷新一次；模拟时间时保持不动
   useInterval(
@@ -785,7 +851,10 @@ export function ControlSchedulePage(): React.JSX.Element {
         </Card>
       ) : null}
 
-      <Card className="overflow-hidden">
+      {/* 左：四个区块（各自带锚点）；右：本页快速跳转 */}
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1 space-y-4">
+      <Card id="segments" className="scroll-mt-[74px] overflow-hidden">
         <CardHeader
           title="作息段"
           description="课程段用于上课时间；课间段可以自定义名称（如大课间、午休）。同一星期内的时段不能重叠。"
@@ -971,7 +1040,7 @@ export function ControlSchedulePage(): React.JSX.Element {
         )}
       </Card>
 
-      <Card className="overflow-hidden">
+        <Card id="course" className="scroll-mt-[74px] overflow-hidden">
         <CardHeader
           title={
             <span className="flex items-center gap-2">
@@ -1185,7 +1254,7 @@ export function ControlSchedulePage(): React.JSX.Element {
         )}
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card id="overrides" className="scroll-mt-[74px] overflow-hidden">
         <CardHeader
           title="分时段工具开关"
           description="在指定时段停用工具；分组开关优先于全局，手动开关优先于作息表。保存即生效，不进入草稿。"
@@ -1443,7 +1512,7 @@ export function ControlSchedulePage(): React.JSX.Element {
         )}
       </Card>
 
-      <Card className="overflow-hidden">
+      <Card id="course-rules" className="scroll-mt-[74px] overflow-hidden">
         <CardHeader
           title={
             <span className="flex items-center gap-2">
@@ -1666,6 +1735,54 @@ export function ControlSchedulePage(): React.JSX.Element {
           作息表只做「额外停用」，不能强制打开已经手动停用的工具。每天的当前时段由服务端按
           Asia/Shanghai 计算，换段时客户端下一次轮询（30–60 秒）自动拉取新配置。
         </p>
+      </div>
+        </div>
+
+        {/* 右侧快速跳转：滚动时高亮当前区块 */}
+        <aside className="sticky top-[74px] hidden w-[138px] shrink-0 xl:block">
+          <div className="card p-1.5">
+            <div className="px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.09em] text-faint">
+              本页跳转
+            </div>
+            {SECTIONS.map((section) => {
+              const active = activeSection === section.id
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() => jumpTo(section.id)}
+                  title={section.hint}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left transition-colors',
+                    active
+                      ? 'bg-brand-soft text-brand-strong'
+                      : 'text-muted hover:bg-surface-3 hover:text-ink',
+                  )}
+                >
+                  <section.icon
+                    size={13}
+                    strokeWidth={active ? 2 : 1.7}
+                    className={active ? 'text-brand' : 'text-faint'}
+                  />
+                  <span className={cn('truncate text-[11.5px]', active && 'font-medium')}>
+                    {section.label}
+                  </span>
+                </button>
+              )
+            })}
+            <div className="mx-1 my-1 h-px bg-line" />
+            <button
+              type="button"
+              onClick={() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' })
+                setActiveSection(SECTIONS[0]!.id)
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] text-faint transition-colors hover:bg-surface-3 hover:text-ink"
+            >
+              回到顶部
+            </button>
+          </div>
+        </aside>
       </div>
 
       {/* 新增 / 编辑作息段 */}

@@ -2,6 +2,7 @@ import {
   Atom,
   BookA,
   BookOpenText,
+  CalendarDays,
   Library,
   Mail,
   Microscope,
@@ -33,6 +34,7 @@ export const TOOL_ICONS: IconMap = {
   orbit: Orbit,
   library: Library,
   sigma: Sigma,
+  'calendar-days': CalendarDays,
   mail: Mail,
 }
 

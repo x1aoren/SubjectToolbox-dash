@@ -13,11 +13,19 @@ import {
 import { TOOL_BY_ID } from '../catalog.js'
 import { groupOverrideMap, groupOverrideMark, overrideMap } from '../overrides.js'
 import {
+  activeSegmentAt,
+  courseProfileMode,
+  listCourseEntries,
+  listCourses,
+  listScheduleSegments,
   loadScheduleContext,
+  minuteLabel,
   resolveScheduleNow,
   scheduleClock,
   scheduleFingerprint,
   schedulePublicPayload,
+  SCHEDULE_TIMEZONE,
+  WEEKDAY_LABELS,
 } from '../schedule-domain.js'
 import { allow } from '../rate-limit.js'
 
@@ -326,6 +334,96 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       contentVersion: activeContent().version,
       serverTime: nowIso(),
       ...(simulated ? { simulatedAt: scheduleClock(nowMs).time } : {}),
+    }
+  })
+
+  /**
+   * 课程表：客户端「课程表」工具一次拉全量——当前时间、作息段、课程目录、
+   * 全局默认课表与每个分组的课表（跟随全局的分组直接下发全局格子）。
+   * 一个班约 35 格，一次取回后切换班级不用再请求。
+   */
+  app.get('/v1/schedule/timetable', async (request) => {
+    authorizeClient(request, 'config')
+    const query = request.query as Row
+    const sn = clampText(query.sn, 64)
+    if (!allow(`tt:${sn || 'anon'}`, 60, 3_600_000)) {
+      fail(429, 'too_many_requests', '课程表拉取过于频繁，请稍后再试')
+    }
+    // ?at= 只在非生产环境生效：控制台与本地联调可以预览指定时刻的「当前课程」
+    const { ms } = resolveScheduleNow(query.at)
+    const clock = scheduleClock(ms)
+    const device = sn
+      ? (db().prepare('SELECT group_id FROM devices WHERE sn = ?').get(sn) as
+          | { group_id: string | null }
+          | undefined)
+      : undefined
+    const myGroupId = device?.group_id ?? ''
+    const segments = listScheduleSegments().filter((segment) => segment.enabled)
+    const courses = listCourses().map((course) => ({
+      id: course.id,
+      name: course.name,
+      tone: course.tone,
+    }))
+    const defaultEntries = listCourseEntries('')
+    const groupRows = db()
+      .prepare('SELECT id, name FROM device_groups ORDER BY name COLLATE NOCASE ASC')
+      .all() as Array<{ id: string; name: string }>
+    const sheets = [
+      { groupId: '', name: '全局默认', mode: 'global', entries: defaultEntries },
+      ...groupRows.map((group) => {
+        const mode = courseProfileMode(group.id)
+        return {
+          groupId: group.id,
+          name: group.name,
+          mode,
+          // 跟随全局的班级直接给全局课表，客户端不需要自己推断继承关系
+          entries: mode === 'custom' ? listCourseEntries(group.id) : defaultEntries,
+        }
+      }),
+    ]
+    const mySheet = sheets.find((sheet) => sheet.groupId === myGroupId) ?? sheets[0]!
+    const myGroup = groupRows.find((group) => group.id === myGroupId) ?? null
+    const activeHit = activeSegmentAt(segments, clock)
+    const activeEntry = activeHit
+      ? mySheet.entries.find(
+          (entry) => entry.weekday === clock.weekday && entry.segmentId === activeHit.segment.id,
+        )
+      : undefined
+    return {
+      ok: true,
+      timezone: SCHEDULE_TIMEZONE,
+      now: {
+        time: clock.time,
+        weekday: clock.weekday,
+        weekdayLabel: WEEKDAY_LABELS[clock.weekday - 1] ?? '',
+        date: clock.dateKey,
+        minuteOfDay: clock.minuteOfDay,
+      },
+      myGroup: {
+        id: myGroup?.id ?? '',
+        name: myGroup?.name ?? '',
+        mode: mySheet.mode,
+      },
+      segments: segments.map((segment) => ({
+        id: segment.id,
+        kind: segment.kind,
+        name: segment.name,
+        startMinute: segment.startMinute,
+        endMinute: segment.endMinute,
+        startLabel: minuteLabel(segment.startMinute),
+        endLabel: minuteLabel(segment.endMinute),
+        days: segment.days,
+      })),
+      courses,
+      sheets,
+      active: activeHit
+        ? {
+            segmentId: activeHit.segment.id,
+            segmentName: activeHit.segment.name,
+            kind: activeHit.segment.kind,
+            courseId: activeEntry?.courseId ?? null,
+          }
+        : null,
     }
   })
 
