@@ -18,6 +18,8 @@ export interface MigrationResult {
   addedDeviceContentColumns: boolean
   addedDeviceGroupColumns: boolean
   rebuiltCourseEntries: boolean
+  /** 本次启动清掉的「全局课表」课程格数量（0 表示本来就没有） */
+  droppedGlobalEntries: number
   droppedSchoolColumn: boolean
   migratedOperatorUsers: number
   revisionsNormalized: number
@@ -46,6 +48,7 @@ export function runMigrations(): MigrationResult {
     addedDeviceContentColumns: false,
     addedDeviceGroupColumns: false,
     rebuiltCourseEntries: false,
+    droppedGlobalEntries: 0,
     droppedSchoolColumn: false,
     migratedOperatorUsers: 0,
     revisionsNormalized: 0,
@@ -180,6 +183,19 @@ export function runMigrations(): MigrationResult {
     }
   } catch (error) {
     console.error('[migrate] 重建 schedule_course_entries（分组课表）失败', error)
+  }
+
+  // 1b-5) 去掉「全局课表」：课程表只按班级 / 分组存。
+  //   - group_id = '' 的历史课程格（旧的全局默认课表）直接清空；
+  //   - schedule_course_profiles（跟随全局 / 独立课表的模式表）不再需要，整表删除。
+  try {
+    const removed = database
+      .prepare("DELETE FROM schedule_course_entries WHERE group_id = ''")
+      .run().changes
+    if (Number(removed ?? 0) > 0) result.droppedGlobalEntries = Number(removed)
+    database.exec('DROP TABLE IF EXISTS schedule_course_profiles')
+  } catch (error) {
+    console.error('[migrate] 清理全局课表失败', error)
   }
 
   // 1c) 移除 devices.school：后台只服务本校，不再区分学校

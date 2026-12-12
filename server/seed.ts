@@ -620,7 +620,6 @@ export function seedDatabase(options: { reset: boolean }): {
       'schedule_tool_rules',
       'schedule_segments',
       'schedule_course_tool_rules',
-      'schedule_course_profiles',
       'schedule_course_entries',
       'schedule_courses',
       'errors',
@@ -845,18 +844,20 @@ export function seedDatabase(options: { reset: boolean }): {
       `INSERT INTO schedule_course_entries(group_id, weekday, segment_id, course_id, updated_at)
        VALUES(?,?,?,?,?)`,
     )
-    for (const [weekday, plan] of Object.entries(weekPlan)) {
-      plan.forEach((courseName, index) => {
-        const segmentId = classSegmentIds[index]
-        const courseId = courseIdByName.get(courseName)
-        if (!segmentId || !courseId) return
-        insertEntry.run('', Number(weekday), segmentId, courseId, iso(now))
-      })
+    const insertPlan = (groupId: string, plan: Record<number, string[]>): void => {
+      for (const [weekday, dayCourses] of Object.entries(plan)) {
+        dayCourses.forEach((courseName, index) => {
+          const segmentId = classSegmentIds[index]
+          const courseId = courseIdByName.get(courseName)
+          if (!segmentId || !courseId) return
+          insertEntry.run(groupId, Number(weekday), segmentId, courseId, iso(now))
+        })
+      }
     }
 
-    /* --------------- 分班课表（演示）：高二 2 班用独立课表 ---------------
-     * 「每个班（每个组）一份课表」：该班改为 custom，课程格存在自己的 group_id 下，
-     * 其余班级仍跟随上面这份全局默认课表。 */
+    /* --------------------- 分班课表（演示）：每班一份 ---------------------
+     * 课表只按班级存，没有「全局默认课表」：两个教学班各填一份（互相不同），
+     * 考场不排课；没被分到任何班的设备也就看不到课表。 */
     const classTwoPlan: Record<number, string[]> = {
       1: ['数学', '语文', '英语', '化学', '物理', '体育', '周测'],
       2: ['语文', '数学', '英语', '物理', '化学', '音乐', '地理'],
@@ -864,20 +865,16 @@ export function seedDatabase(options: { reset: boolean }): {
       4: ['化学', '物理', '数学', '语文', '英语', '心理', '地理'],
       5: ['物理', '化学', '语文', '数学', '英语', '体育', '周测'],
     }
-    database
-      .prepare(
-        `INSERT INTO schedule_course_profiles(group_id, mode, updated_by, updated_by_name, updated_at)
-         VALUES(?,?,?,?,?)`,
-      )
-      .run('grp_demo_class_2', 'custom', ownerId, '陈伟', iso(now))
-    for (const [weekday, plan] of Object.entries(classTwoPlan)) {
-      plan.forEach((courseName, index) => {
-        const segmentId = classSegmentIds[index]
-        const courseId = courseIdByName.get(courseName)
-        if (!segmentId || !courseId) return
-        insertEntry.run('grp_demo_class_2', Number(weekday), segmentId, courseId, iso(now))
-      })
+    const classThreePlan: Record<number, string[]> = {
+      1: ['英语', '物理', '数学', '语文', '化学', '体育', '周测'],
+      2: ['物理', '英语', '语文', '数学', '化学', '地理', '音乐'],
+      3: ['语文', '化学', '英语', '数学', '物理', '体育', '美术'],
+      4: ['数学', '语文', '物理', '英语', '化学', '地理', '心理'],
+      5: ['英语', '数学', '化学', '物理', '语文', '周测', '体育'],
     }
+    insertPlan('grp_demo_class_1', weekPlan)
+    insertPlan('grp_demo_class_2', classTwoPlan)
+    insertPlan('grp_demo_class_3', classThreePlan)
 
     /* ----------------------------- 设备 ----------------------------- */
     const deviceCount = 320

@@ -285,7 +285,6 @@ export const AUDIT_LABELS: Record<string, string> = {
   'schedule.course.delete': '删除课程',
   'schedule.entry': '调整课程表',
   'schedule.course_rule': '调整课程工具开关',
-  'schedule.course_profile': '调整分组课表',
   'telemetry.export': '导出遥测数据',
   'system.reset_demo': '重置演示数据',
   'system.purge': '清除数据记录',

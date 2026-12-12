@@ -14,7 +14,6 @@ import { TOOL_BY_ID } from '../catalog.js'
 import { groupOverrideMap, groupOverrideMark, overrideMap } from '../overrides.js'
 import {
   activeSegmentAt,
-  courseProfileMode,
   listCourseEntries,
   listCourses,
   listScheduleSegments,
@@ -364,31 +363,25 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       name: course.name,
       tone: course.tone,
     }))
-    const defaultEntries = listCourseEntries('')
     const groupRows = db()
       .prepare('SELECT id, name FROM device_groups ORDER BY name COLLATE NOCASE ASC')
       .all() as Array<{ id: string; name: string }>
-    const sheets = [
-      { groupId: '', name: '全局默认', mode: 'global', entries: defaultEntries },
-      ...groupRows.map((group) => {
-        const mode = courseProfileMode(group.id)
-        return {
-          groupId: group.id,
-          name: group.name,
-          mode,
-          // 跟随全局的班级直接给全局课表，客户端不需要自己推断继承关系
-          entries: mode === 'custom' ? listCourseEntries(group.id) : defaultEntries,
-        }
-      }),
-    ]
-    const mySheet = sheets.find((sheet) => sheet.groupId === myGroupId) ?? sheets[0]!
+    // 课表只按班级存：没有「全局默认课表」，未分组设备不返回任何课表
+    const sheets = groupRows.map((group) => ({
+      groupId: group.id,
+      name: group.name,
+      mode: 'custom',
+      entries: listCourseEntries(group.id),
+    }))
+    const mySheet = sheets.find((sheet) => sheet.groupId === myGroupId) ?? null
     const myGroup = groupRows.find((group) => group.id === myGroupId) ?? null
     const activeHit = activeSegmentAt(segments, clock)
-    const activeEntry = activeHit
-      ? mySheet.entries.find(
-          (entry) => entry.weekday === clock.weekday && entry.segmentId === activeHit.segment.id,
-        )
-      : undefined
+    const activeEntry =
+      activeHit && mySheet
+        ? mySheet.entries.find(
+            (entry) => entry.weekday === clock.weekday && entry.segmentId === activeHit.segment.id,
+          )
+        : undefined
     return {
       ok: true,
       timezone: SCHEDULE_TIMEZONE,
@@ -402,7 +395,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
       myGroup: {
         id: myGroup?.id ?? '',
         name: myGroup?.name ?? '',
-        mode: mySheet.mode,
+        mode: mySheet ? 'custom' : 'none',
       },
       segments: segments.map((segment) => ({
         id: segment.id,

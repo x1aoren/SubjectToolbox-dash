@@ -34,14 +34,12 @@ import {
   getCourse,
   getScheduleSegment,
   listCourseEntries,
-  listCourseProfiles,
   listCourses,
   loadScheduleContext,
   minuteLabel,
   resolveScheduleNow,
   segmentJson,
   setCourseEntry,
-  setCourseProfileMode,
   setCourseRules,
   setScheduleRules,
   updateCourse,
@@ -140,10 +138,8 @@ function schedulePayload(nowMs: number, simulated: boolean, courseGroupId = '') 
   return {
     segments,
     courses: context.courses,
-    /** 全部课程格（含各分组），控制台据此在「全局默认 / 各班课表」之间切换 */
+    /** 全部课程格（按班级 / 分组），控制台据此切换查看与编辑某一个班 */
     entries: listCourseEntries(),
-    /** 各分组的课表模式；没有记录的分组等同于跟随全局 */
-    courseProfiles: listCourseProfiles(),
     courseScope: {
       groupId: courseGroupId,
       groupName: group?.name ?? '',
@@ -609,14 +605,7 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
     const weekday = Number(body.weekday)
     const segmentId = clampText(body.segmentId, 60)
     const courseId = body.courseId ? clampText(body.courseId, 60) : null
-    const entry = setCourseEntry({
-      groupId,
-      weekday,
-      segmentId,
-      courseId,
-      userId: user.id,
-      userName: user.displayName,
-    })
+    const entry = setCourseEntry({ groupId, weekday, segmentId, courseId })
     const segment = getScheduleSegment(segmentId)
     const course = courseId ? getCourse(courseId) : null
     const scopeLabel = group ? `「${group.name}」课表` : '全局默认课表'
@@ -660,41 +649,6 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /* ------------------------- 分组课表模式 ------------------------- */
-
-  app.put('/api/schedule/course-profile', async (request) => {
-    const user = requirePermission(request, 'schedule.manage')
-    const body = (request.body ?? {}) as Row
-    const groupId = clampText(body.groupId, 50)
-    if (!groupId) fail(400, 'missing_group', '请选择要设置课表的分组')
-    const group = groupRow(groupId)
-    const mode = body.mode === 'custom' ? 'custom' : body.mode === 'inherit' ? 'inherit' : null
-    if (!mode) fail(400, 'invalid_mode', '课表模式必须是「跟随全局」或「独立课表」')
-    const { profile, copied, keptEntries } = setCourseProfileMode({
-      groupId,
-      mode,
-      userId: user.id,
-      userName: user.displayName,
-      keepEntries: true,
-    })
-    audit(
-      request,
-      user,
-      'schedule.course_profile',
-      'device_group',
-      groupId,
-      group.name,
-      mode === 'custom'
-        ? `「${group.name}」改为独立课表${copied > 0 ? `（已从全局默认课表复制 ${copied} 格）` : ''}`
-        : `「${group.name}」恢复跟随全局默认课表${keptEntries > 0 ? `，保留 ${keptEntries} 格自定义课程` : ''}`,
-    )
-    const { ms, simulated } = resolveScheduleNow((request.query as Row).at)
-    return {
-      profile,
-      copied,
-      keptEntries,
-      schedule: schedulePayload(ms, simulated, groupId),
-    }
-  })
 
   app.get('/api/schedule/course-overrides', async (request) => {
     requirePermission(request, 'config.view')
