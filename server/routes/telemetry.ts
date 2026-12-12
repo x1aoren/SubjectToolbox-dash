@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { requirePermission } from '../auth.js'
-import { db } from '../db.js'
+import { db, nowIso, tx } from '../db.js'
 import {
   audit,
   clampText,
@@ -51,6 +51,9 @@ function deviceJson(row: Row) {
     versionCode: num(row.version_code),
     channel: (row.channel as string) ?? '',
     grade: (row.grade as string) ?? '',
+    className: (row.class_name as string) ?? '',
+    groupId: (row.group_id as string | null) ?? null,
+    groupName: (row.group_name as string | null) ?? '',
     firstSeenAt: row.first_seen_at as string,
     lastSeenAt,
     totalSessions: num(row.total_sessions),
@@ -68,6 +71,24 @@ function queryString(request: FastifyRequest, key: string): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+/** 分组 id 统一成 string | null；非空时必须存在，避免留下悬空引用。 */
+function resolveGroupId(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null
+  const groupId = typeof value === 'string' ? value.trim() : ''
+  if (!groupId) return null
+  const exists = db().prepare('SELECT id FROM device_groups WHERE id = ?').get(groupId)
+  if (!exists) fail(400, 'invalid_group', '分组不存在')
+  return groupId
+}
+
+function groupNameOf(groupId: string | null | undefined): string {
+  if (!groupId) return '未分组'
+  const row = db().prepare('SELECT name FROM device_groups WHERE id = ?').get(groupId) as
+    | { name: string }
+    | undefined
+  return row?.name ?? '未分组'
+}
+
 export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
   /* ------------------------------ 设备 ------------------------------- */
   app.get('/api/devices', async (request) => {
@@ -77,6 +98,8 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const version = queryString(request, 'version')
     const channel = queryString(request, 'channel')
     const grade = queryString(request, 'grade')
+    const className = queryString(request, 'className')
+    const groupId = queryString(request, 'groupId')
     const activity = queryString(request, 'activity')
     const sort = queryString(request, 'sort') || 'lastSeen'
     const direction = queryString(request, 'direction') === 'asc' ? 'ASC' : 'DESC'
@@ -84,9 +107,11 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const conditions: string[] = []
     const params: SqlValue[] = []
     if (q) {
-      conditions.push('(d.sn LIKE ? OR d.model LIKE ? OR d.manufacturer LIKE ?)')
+      conditions.push(
+        '(d.sn LIKE ? OR d.model LIKE ? OR d.manufacturer LIKE ? OR d.grade LIKE ? OR d.class_name LIKE ?)',
+      )
       const like = `%${q}%`
-      params.push(like, like, like)
+      params.push(like, like, like, like, like)
     }
     if (version) {
       conditions.push('d.app_version = ?')
@@ -99,6 +124,16 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     if (grade) {
       conditions.push('d.grade = ?')
       params.push(grade)
+    }
+    if (className) {
+      conditions.push('d.class_name = ?')
+      params.push(className)
+    }
+    if (groupId === 'none') {
+      conditions.push("(d.group_id IS NULL OR d.group_id = '')")
+    } else if (groupId) {
+      conditions.push('d.group_id = ?')
+      params.push(groupId)
     }
     const today = todayRange()
     if (activity === 'online') {
@@ -118,13 +153,16 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       sessions: 'd.total_sessions',
       opens: 'd.total_opens',
       model: 'd.model',
+      grade: 'd.grade',
+      className: 'd.class_name',
     }
     const orderBy = orderMap[sort] ?? orderMap.lastSeen
 
     const rows = many(
-      `SELECT d.*, (SELECT COUNT(*) FROM feedback f WHERE f.sn = d.sn) AS feedback_count,
+      `SELECT d.*, g.name AS group_name,
+              (SELECT COUNT(*) FROM feedback f WHERE f.sn = d.sn) AS feedback_count,
               (SELECT COUNT(*) FROM device_tool_overrides o WHERE o.sn = d.sn) AS override_count
-       FROM devices d ${where}
+       FROM devices d LEFT JOIN device_groups g ON g.id = d.group_id ${where}
        ORDER BY ${orderBy} ${direction}
        LIMIT ? OFFSET ?`,
       ...params,
@@ -143,6 +181,13 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
       grades: many<{ grade: string; n: number }>(
         'SELECT grade, COUNT(*) AS n FROM devices GROUP BY grade ORDER BY n DESC',
       ).map((row) => ({ grade: row.grade || '未填写', count: num(row.n) })),
+      classes: many<{ class_name: string; n: number }>(
+        "SELECT class_name, COUNT(*) AS n FROM devices WHERE class_name <> '' GROUP BY class_name ORDER BY class_name",
+      ).map((row) => ({ name: row.class_name, count: num(row.n) })),
+      groups: many<{ id: string; name: string; n: number }>(
+        `SELECT g.id, g.name, COUNT(d.sn) AS n FROM device_groups g
+         LEFT JOIN devices d ON d.group_id = g.id GROUP BY g.id ORDER BY g.created_at ASC`,
+      ).map((row) => ({ id: row.id, name: row.name, count: num(row.n) })),
     }
 
     return {
@@ -157,9 +202,10 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     const sn = String((request.params as Row).sn ?? '')
     const row = db()
       .prepare(
-        `SELECT d.*,
+        `SELECT d.*, g.name AS group_name,
                 (SELECT COUNT(*) FROM device_tool_overrides o WHERE o.sn = d.sn) AS override_count
-         FROM devices d WHERE d.sn = ?`,
+         FROM devices d LEFT JOIN device_groups g ON g.id = d.group_id
+         WHERE d.sn = ?`,
       )
       .get(sn) as Row | undefined
     if (!row) fail(404, 'not_found', '设备不存在')
@@ -280,6 +326,195 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
     }
 
     return { device, usage, tools, recentEvents, versions, feedback, errors, content }
+  })
+
+  /* --------------------------- 设备档案 ----------------------------- */
+
+  /** 修改单台设备的年级 / 班级 / 分组（后台手工维护，客户端不上报）。 */
+  app.patch('/api/devices/:sn', async (request) => {
+    const user = requirePermission(request, 'device.manage')
+    const sn = String((request.params as Row).sn ?? '')
+    const row = db().prepare('SELECT sn, model, grade, class_name, group_id FROM devices WHERE sn = ?').get(sn) as
+      | { sn: string; model: string; grade: string; class_name: string; group_id: string | null }
+      | undefined
+    if (!row) fail(404, 'not_found', '设备不存在')
+    const body = (request.body ?? {}) as Row
+    const updates: string[] = []
+    const values: SqlValue[] = []
+    const notes: string[] = []
+
+    if ('grade' in body) {
+      const grade = clampText(body.grade, 20)
+      if (grade !== row.grade) {
+        updates.push('grade = ?')
+        values.push(grade)
+        notes.push(`年级 ${row.grade || '未填写'} → ${grade || '未填写'}`)
+      }
+    }
+    if ('className' in body) {
+      const className = clampText(body.className, 20)
+      if (className !== row.class_name) {
+        updates.push('class_name = ?')
+        values.push(className)
+        notes.push(`班级 ${row.class_name || '未填写'} → ${className || '未填写'}`)
+      }
+    }
+    if ('groupId' in body) {
+      const groupId = resolveGroupId(body.groupId)
+      if (groupId !== (row.group_id ?? null)) {
+        updates.push('group_id = ?', 'group_changed_at = ?')
+        values.push(groupId, nowIso())
+        notes.push(`分组 ${groupNameOf(row.group_id)} → ${groupNameOf(groupId)}`)
+      }
+    }
+    if (updates.length === 0) fail(400, 'no_changes', '没有需要保存的修改')
+    values.push(sn)
+    db().prepare(`UPDATE devices SET ${updates.join(', ')} WHERE sn = ?`).run(...values)
+    audit(
+      request,
+      user,
+      'device.update',
+      'device',
+      sn,
+      `${row.model} · ${sn}`,
+      notes.join('；'),
+    )
+    return { ok: true }
+  })
+
+  /** 批量修改年级 / 班级 / 分组：设备列表多选后调用。 */
+  app.patch('/api/devices/batch', async (request) => {
+    const user = requirePermission(request, 'device.manage')
+    const body = (request.body ?? {}) as Row
+    if (!Array.isArray(body.sns)) fail(400, 'invalid_sns', 'sns 必须是数组')
+    const sns = Array.from(
+      new Set(
+        body.sns
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter(Boolean),
+      ),
+    )
+    if (sns.length === 0) fail(400, 'invalid_sns', '请至少选择一台设备')
+    if (sns.length > 500) fail(400, 'too_many_sns', '单次最多操作 500 台设备')
+
+    const updates: string[] = []
+    const values: SqlValue[] = []
+    const notes: string[] = []
+    if ('grade' in body) {
+      const grade = clampText(body.grade, 20)
+      updates.push('grade = ?')
+      values.push(grade)
+      notes.push(`年级统一为「${grade || '未填写'}」`)
+    }
+    if ('className' in body) {
+      const className = clampText(body.className, 20)
+      updates.push('class_name = ?')
+      values.push(className)
+      notes.push(`班级统一为「${className || '未填写'}」`)
+    }
+    if ('groupId' in body) {
+      const groupId = resolveGroupId(body.groupId)
+      updates.push('group_id = ?', 'group_changed_at = ?')
+      values.push(groupId, nowIso())
+      notes.push(groupId ? `加入分组「${groupNameOf(groupId)}」` : '移出分组')
+    }
+    if (updates.length === 0) fail(400, 'no_changes', '请选择要批量修改的字段')
+
+    const placeholders = sns.map(() => '?').join(',')
+    const changed = Number(
+      db()
+        .prepare(`UPDATE devices SET ${updates.join(', ')} WHERE sn IN (${placeholders})`)
+        .run(...values, ...sns).changes ?? 0,
+    )
+    audit(
+      request,
+      user,
+      'device.batch',
+      'device',
+      null,
+      `${sns.length} 台设备`,
+      `${notes.join('；')}（实际更新 ${changed} 台）`,
+    )
+    return { ok: true, changed, requested: sns.length }
+  })
+
+  /**
+   * 删除指定设备：连同它的遥测事件、崩溃、反馈（含对话）、设备级开关与工具清单一起删除。
+   * 被这台设备的反馈合并的其它反馈会恢复独立跟踪，避免指向不存在的记录。
+   */
+  app.delete('/api/devices/:sn', async (request) => {
+    const user = requirePermission(request, 'device.manage')
+    const sn = String((request.params as Row).sn ?? '')
+    if (String((request.query as Row).confirm ?? '') !== '1') {
+      fail(400, 'confirm_required', '删除设备需要二次确认')
+    }
+    const device = db()
+      .prepare('SELECT sn, model, manufacturer, group_id FROM devices WHERE sn = ?')
+      .get(sn) as { sn: string; model: string; manufacturer: string; group_id: string | null } | undefined
+    if (!device) fail(404, 'not_found', '设备不存在')
+
+    const deleted = {
+      events: 0,
+      errors: 0,
+      feedback: 0,
+      overrides: 0,
+      deviceTools: 0,
+    }
+    tx(() => {
+      const feedbackIds = (
+        db().prepare('SELECT id FROM feedback WHERE sn = ?').all(sn) as Array<{ id: string }>
+      ).map((row) => row.id)
+      if (feedbackIds.length > 0) {
+        const placeholders = feedbackIds.map(() => '?').join(',')
+        // 合并到这些反馈的其它反馈：恢复独立跟踪并留一条系统消息
+        const children = db()
+          .prepare(`SELECT id FROM feedback WHERE merged_into IN (${placeholders})`)
+          .all(...feedbackIds) as Array<{ id: string }>
+        if (children.length > 0) {
+          const childPlaceholders = children.map(() => '?').join(',')
+          db()
+            .prepare(
+              `UPDATE feedback SET merged_into = NULL, merged_at = NULL, updated_at = ?
+               WHERE id IN (${childPlaceholders})`,
+            )
+            .run(nowIso(), ...children.map((child) => child.id))
+          const insertMessage = db().prepare(
+            `INSERT INTO feedback_messages(feedback_id, author_type, author_id, author_name, body, internal, created_at)
+             VALUES(?,'system',NULL,'系统','关联的目标反馈已随设备一起删除，本反馈恢复独立跟踪。',0,?)`,
+          )
+          const at = nowIso()
+          for (const child of children) insertMessage.run(child.id, at)
+        }
+        db().prepare(`DELETE FROM attachments WHERE target_type = 'feedback' AND target_id IN (${placeholders})`).run(
+          ...feedbackIds,
+        )
+        db().prepare(`DELETE FROM feedback_messages WHERE feedback_id IN (${placeholders})`).run(...feedbackIds)
+        deleted.feedback = Number(
+          db().prepare(`DELETE FROM feedback WHERE id IN (${placeholders})`).run(...feedbackIds).changes ?? 0,
+        )
+      }
+      deleted.events = Number(db().prepare('DELETE FROM events WHERE sn = ?').run(sn).changes ?? 0)
+      deleted.errors = Number(db().prepare('DELETE FROM errors WHERE sn = ?').run(sn).changes ?? 0)
+      deleted.overrides = Number(
+        db().prepare('DELETE FROM device_tool_overrides WHERE sn = ?').run(sn).changes ?? 0,
+      )
+      deleted.deviceTools = Number(
+        db().prepare('DELETE FROM device_tools WHERE sn = ?').run(sn).changes ?? 0,
+      )
+      db().prepare('DELETE FROM devices WHERE sn = ?').run(sn)
+    })
+
+    audit(
+      request,
+      user,
+      'device.delete',
+      'device',
+      sn,
+      `${device.manufacturer} ${device.model} · ${sn}`,
+      `删除设备及其数据：事件 ${deleted.events}、崩溃 ${deleted.errors}、反馈 ${deleted.feedback}、设备开关 ${deleted.overrides}`,
+    )
+    return { ok: true, deleted }
   })
 
   /* ------------------------------ 事件流 ----------------------------- */
@@ -486,9 +721,11 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/export/devices.csv', async (request, reply) => {
     requirePermission(request, 'telemetry.export')
     const rows = many(
-      `SELECT sn, model, manufacturer, os_version, app_version, channel, grade,
-              first_seen_at, last_seen_at, total_sessions, total_opens FROM devices
-       ORDER BY last_seen_at DESC`,
+      `SELECT d.sn, d.model, d.manufacturer, d.os_version, d.app_version, d.channel, d.grade,
+              d.class_name, g.name AS group_name,
+              d.first_seen_at, d.last_seen_at, d.total_sessions, d.total_opens
+       FROM devices d LEFT JOIN device_groups g ON g.id = d.group_id
+       ORDER BY d.last_seen_at DESC`,
     )
     const csv = toCsv(
       [
@@ -499,6 +736,8 @@ export async function telemetryRoutes(app: FastifyInstance): Promise<void> {
         { key: 'app_version', label: '应用版本' },
         { key: 'channel', label: '渠道' },
         { key: 'grade', label: '年级' },
+        { key: 'class_name', label: '班级' },
+        { key: 'group_name', label: '分组' },
         { key: 'first_seen_at', label: '首次活跃(UTC)' },
         { key: 'last_seen_at', label: '最近活跃(UTC)' },
         { key: 'total_sessions', label: '会话数' },

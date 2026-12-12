@@ -181,7 +181,7 @@ export function ControlOverviewPage(): React.JSX.Element {
                 description={
                   disabledTools.length > 0
                     ? `已停用：${disabledTools.map((tool) => tool.toolId).join('、')}`
-                    : '全部 11 个工具当前均已启用'
+                    : `全部 ${draft.tools.length} 个工具当前均已启用`
                 }
                 meta={`${draft.tools.length - disabledTools.length} / ${draft.tools.length} 启用`}
                 to="/control/tools"
@@ -378,7 +378,7 @@ export function ControlOverviewPage(): React.JSX.Element {
                 <div className="num text-[26px] font-semibold leading-none tracking-tight text-ink">
                   {toolSync.data?.syncedCount ?? '—'}
                   <span className="ml-1 text-[12px] font-normal text-faint">
-                    / {toolSync.data?.expectedCount ?? 11}
+                    / {toolSync.data?.expectedCount ?? 20}
                   </span>
                 </div>
                 <Badge

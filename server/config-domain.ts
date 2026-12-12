@@ -385,15 +385,64 @@ export interface ToolOverrideState {
 /** 下发给客户端的单个工具生效状态。 */
 export interface EffectiveToolState {
   enabled: boolean
-  reason?: 'disabled' | 'device_disabled' | 'channel_excluded' | 'version_too_low'
-  source: 'global' | 'device'
+  reason?: 'disabled' | 'device_disabled' | 'group_disabled' | 'channel_excluded' | 'version_too_low' | 'schedule'
+  source: 'global' | 'device' | 'group' | 'schedule'
   /** 内部备注，客户端不展示，保持兼容。 */
   note?: string
-  /** 仅 enabled=false 且确有原因文案时下发：override.reason || tool.disabledReason */
+  /** 仅 enabled=false 且确有原因文案时下发：override.reason || group.reason || tool.disabledReason */
   disabledReason?: string
-  /** 停用原因文本来源：单设备原因填了就是 device，否则 global。 */
-  disabledReasonSource?: 'device' | 'global'
+  /** 停用原因文本来源：单设备 / 分组 / 全局 / 作息表。 */
+  disabledReasonSource?: 'device' | 'group' | 'global' | 'schedule'
+  /** 被作息表 / 课程停用时，带上当前时段与课程，方便控制台与客户端排查。 */
+  schedule?: {
+    segmentId: string
+    segmentName: string
+    kind: 'class' | 'break'
+    startAt: string
+    endAt: string
+    course?: { id: string; name: string }
+  }
 }
+
+/** 一条作息规则（某个时段内对某个工具的明确设置）。 */
+export interface EffectiveScheduleRule {
+  enabled: boolean
+  updatedAt: string
+}
+
+/** segmentId → toolId → rule */
+export type EffectiveScheduleRuleIndex = Map<string, Map<string, EffectiveScheduleRule>>
+
+/**
+ * 生效用的作息上下文。
+ * 只做「额外停用」：全局 / 分组 / 单设备的手动开关先算，作息表不会把手动启用的工具再关掉。
+ */
+export interface EffectiveSchedule {
+  active: {
+    segmentId: string
+    name: string
+    kind: 'class' | 'break'
+    startAt: string
+    endAt: string
+    reason?: string
+  } | null
+  /** 当前正在上的课程；课间或未填课程时为 null */
+  activeCourse: {
+    courseId: string
+    courseName: string
+    tone: string
+    weekday: number
+    segmentId: string
+    segmentName: string
+  } | null
+  globalRules: EffectiveScheduleRuleIndex
+  groupRules?: EffectiveScheduleRuleIndex
+  /** 当前课程的工具规则：toolId → rule */
+  activeCourseRules?: Map<string, EffectiveScheduleRule>
+  nextChangeAt?: string | null
+  clock?: { time: string; weekday: number; dateKey: string }
+}
+
 
 /** 下发给客户端的内容版本信息（1.1 起不再灰度）。 */
 export interface EffectiveContent {
@@ -406,10 +455,13 @@ export function effectiveConfig(
   context: ClientContext,
   overrides?: Map<string, ToolOverrideState>,
   contentState: EffectiveContent = { version: 0, notes: '' },
+  groupOverrides?: Map<string, ToolOverrideState>,
+  schedule?: EffectiveSchedule | null,
 ) {
   const channel = CHANNEL_IDS.has(context.channel) ? context.channel : 'stable'
   const version = context.version || '0.0.0'
   const now = Date.now()
+  const activeSegment = schedule?.active ?? null
 
   const tools: Record<string, EffectiveToolState> = {}
   for (const tool of config.tools) {
@@ -417,27 +469,89 @@ export function effectiveConfig(
     const versionOk = compareVersions(version, tool.minVersion) >= 0
     const globalEnabled = tool.enabled && channelOk && versionOk
     const override = overrides?.get(tool.toolId)
-    // 设备级开关优先于云端全局开关：既可以单独关闭，也可以单独放行。
-    const enabled = override ? override.enabled : globalEnabled
+    const groupOverride = groupOverrides?.get(tool.toolId)
+    // 优先级：单设备 > 分组 > 云端全局。分组和单设备都既可以单独关闭，也可以单独放行。
+    const manualEnabled = override
+      ? override.enabled
+      : groupOverride
+        ? groupOverride.enabled
+        : globalEnabled
+    const manualSource: EffectiveToolState['source'] = override
+      ? 'device'
+      : groupOverride
+        ? 'group'
+        : 'global'
+    // 作息表只在「没有任何手动开关」时叠加限制：手动停用 / 手动启用都优先。
+    // 作用域优先级：分组时段 > 当前课程 > 全局时段（同一时段只命中一条规则）。
+    const groupPeriodRule =
+      activeSegment && !override && !groupOverride
+        ? schedule?.groupRules?.get(activeSegment.segmentId)?.get(tool.toolId)
+        : undefined
+    const globalPeriodRule =
+      activeSegment && !override && !groupOverride
+        ? schedule?.globalRules.get(activeSegment.segmentId)?.get(tool.toolId)
+        : undefined
+    const activeCourse = schedule?.activeCourse ?? null
+    const courseRule =
+      activeCourse && !override && !groupOverride
+        ? schedule?.activeCourseRules?.get(tool.toolId)
+        : undefined
+    const scheduleRule = groupPeriodRule ?? courseRule ?? globalPeriodRule
+    const scheduleScope = groupPeriodRule
+      ? 'group'
+      : courseRule
+        ? 'course'
+        : globalPeriodRule
+          ? 'global'
+          : null
+    const scheduleBlocked = Boolean(manualEnabled && scheduleRule && !scheduleRule.enabled)
+    const enabled = manualEnabled && !scheduleBlocked
     const state: EffectiveToolState = {
       enabled,
-      source: override ? 'device' : 'global',
+      source: scheduleBlocked ? 'schedule' : manualSource,
     }
     if (override?.note) state.note = override.note
-    if (!enabled) {
+    if (scheduleBlocked && activeSegment) {
+      state.reason = 'schedule'
+      const defaultReason =
+        scheduleScope === 'course' && activeCourse
+          ? `当前是${activeCourse.courseName}课，该工具暂不可用；下课后会恢复。`
+          : activeSegment.kind === 'class'
+            ? '上课时间，该工具暂时不可用；下课后会恢复。'
+            : '当前为课间，该工具暂时不可用；下一节课会自动恢复。'
+      state.disabledReason = activeSegment.reason || defaultReason
+      state.disabledReasonSource = 'schedule'
+      state.schedule = {
+        segmentId: activeSegment.segmentId,
+        segmentName: activeSegment.name,
+        kind: activeSegment.kind,
+        startAt: activeSegment.startAt,
+        endAt: activeSegment.endAt,
+        ...(scheduleScope === 'course' && activeCourse
+          ? { course: { id: activeCourse.courseId, name: activeCourse.courseName } }
+          : {}),
+      }
+    } else if (!enabled) {
       state.reason = override
         ? 'device_disabled'
-        : !tool.enabled
-          ? 'disabled'
-          : !channelOk
-            ? 'channel_excluded'
-            : 'version_too_low'
-      // 停用原因优先级：单设备原因 > 全局停用原因；两者都为空就不下发（客户端用默认文案）
+        : groupOverride
+          ? 'group_disabled'
+          : !tool.enabled
+            ? 'disabled'
+            : !channelOk
+              ? 'channel_excluded'
+              : 'version_too_low'
+      // 停用原因优先级：单设备原因 > 分组原因 > 全局停用原因；都为空就不下发（客户端用默认文案）
       const overrideReason = override?.reason ?? ''
-      const disabledReason = overrideReason || tool.disabledReason
+      const groupReason = groupOverride?.reason ?? ''
+      const disabledReason = overrideReason || groupReason || tool.disabledReason
       if (disabledReason) {
         state.disabledReason = disabledReason
-        state.disabledReasonSource = overrideReason ? 'device' : 'global'
+        state.disabledReasonSource = overrideReason
+          ? 'device'
+          : groupReason
+            ? 'group'
+            : 'global'
       }
     }
     tools[tool.toolId] = state
@@ -487,6 +601,37 @@ export function effectiveConfig(
         config.release.forceUpdate,
     },
     content: contentState,
+    // 作息表摘要：旧客户端忽略未知字段；控制台 / 新客户端可据此显示「当前时段」。
+    ...(schedule
+      ? {
+          schedule: {
+            timezone: 'Asia/Shanghai',
+            now: schedule.clock?.time ?? null,
+            weekday: schedule.clock?.weekday ?? null,
+            date: schedule.clock?.dateKey ?? null,
+            activeSegment: schedule.active
+              ? {
+                  id: schedule.active.segmentId,
+                  name: schedule.active.name,
+                  kind: schedule.active.kind,
+                  startAt: schedule.active.startAt,
+                  endAt: schedule.active.endAt,
+                }
+              : null,
+            activeCourse: schedule.activeCourse
+              ? {
+                  id: schedule.activeCourse.courseId,
+                  name: schedule.activeCourse.courseName,
+                  tone: schedule.activeCourse.tone,
+                  weekday: schedule.activeCourse.weekday,
+                  segmentId: schedule.activeCourse.segmentId,
+                  segmentName: schedule.activeCourse.segmentName,
+                }
+              : null,
+            nextChangeAt: schedule.nextChangeAt ?? null,
+          },
+        }
+      : {}),
     tools,
     announcements,
     features: Object.fromEntries(config.features.map((feature) => [feature.key, feature.enabled])),

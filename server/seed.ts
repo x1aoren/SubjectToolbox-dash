@@ -14,6 +14,7 @@ import { DATA_DIR, DEFAULT_SETTINGS, SCHEMA, db, nowIso, tx } from './db.js'
 import { IS_PRODUCTION } from './env.js'
 import { runMigrations } from './migrate.js'
 import { hashPassword, issueApiKey } from './auth.js'
+import { ensureDefaultCourses } from './schedule-domain.js'
 
 /* ------------------------------------------------------------------ */
 /* 随机数：固定种子，保证每次重建演示数据形状一致                        */
@@ -549,6 +550,8 @@ interface SeedDevice {
   versionCode: number
   channel: string
   grade: string
+  className: string
+  groupId: string | null
   firstSeen: number
   lastSeen: number
   sessions: number
@@ -612,6 +615,13 @@ export function seedDatabase(options: { reset: boolean }): {
       'device_tools',
       'client_tools',
       'device_tool_overrides',
+      'device_group_tool_overrides',
+      'device_groups',
+      'schedule_tool_rules',
+      'schedule_segments',
+      'schedule_course_tool_rules',
+      'schedule_course_entries',
+      'schedule_courses',
       'errors',
       'events',
       'devices',
@@ -716,13 +726,140 @@ export function seedDatabase(options: { reset: boolean }): {
     ].join('\n')
     writeFileSync(resolve(DATA_DIR, 'seed-credentials.txt'), credentials, 'utf8')
 
+    /* --------------------------- 设备分组 --------------------------- */
+    const seedGroups = [
+      { id: 'grp_demo_class_1', name: '高一 1 班', description: '高一（1）班教学平板', tone: 'brand' },
+      { id: 'grp_demo_class_2', name: '高二 2 班', description: '高二（2）班教学平板', tone: 'blue' },
+      { id: 'grp_demo_class_3', name: '高三 3 班', description: '高三（3）班教学平板', tone: 'violet' },
+      { id: 'grp_demo_exam', name: '期中考试考场', description: '考试期间临时集中管理的平板', tone: 'amber' },
+    ]
+    const insertGroup = database.prepare(
+      `INSERT INTO device_groups(id, name, description, tone, created_by, created_by_name, created_at, updated_at)
+       VALUES(?,?,?,?,?,?,?,?)`,
+    )
+    for (const group of seedGroups) {
+      insertGroup.run(group.id, group.name, group.description, group.tone, ownerId, '陈伟', iso(now), iso(now))
+    }
+    // 分组级开关示例：班级停用电子教材、考场停用两个学科工具（优先级低于单设备、高于全局）
+    const insertGroupOverride = database.prepare(
+      `INSERT INTO device_group_tool_overrides(group_id, tool_id, enabled, note, reason, updated_by, updated_by_name, updated_at)
+       VALUES(?,?,?,?,?,?,?,?)`,
+    )
+    insertGroupOverride.run(
+      'grp_demo_class_1',
+      'other.textbook',
+      0,
+      '家委会统一采购纸质教材',
+      '本班统一使用纸质教材，电子教材暂停使用',
+      ownerId,
+      '陈伟',
+      iso(now - 2 * DAY_MS),
+    )
+    insertGroupOverride.run(
+      'grp_demo_exam',
+      'chinese.poetry',
+      0,
+      '考试期间统一关闭',
+      '考试期间暂停古诗词工具',
+      ownerId,
+      '陈伟',
+      iso(now - DAY_MS),
+    )
+    insertGroupOverride.run(
+      'grp_demo_exam',
+      'english.grammar',
+      0,
+      '考试期间统一关闭',
+      '考试期间暂停英语语法工具',
+      ownerId,
+      '陈伟',
+      iso(now - DAY_MS),
+    )
+
+    /* --------------------------- 作息表（演示） ---------------------------
+     * 上午 4 节 + 午休 + 下午 3 节，周一至周五；只种作息段、不种分时段开关，
+     * 避免演示设备一上来就有工具被时段自动停用。 */
+    const seedSegments: Array<{
+      id: string
+      kind: 'class' | 'break'
+      name: string
+      start: number
+      end: number
+      reason?: string
+    }> = [
+      { id: 'seg_demo_1', kind: 'class', name: '第1节', start: 8 * 60, end: 8 * 60 + 45 },
+      { id: 'seg_demo_break_1', kind: 'break', name: '课间', start: 8 * 60 + 45, end: 8 * 60 + 55 },
+      { id: 'seg_demo_2', kind: 'class', name: '第2节', start: 8 * 60 + 55, end: 9 * 60 + 40 },
+      { id: 'seg_demo_break_2', kind: 'break', name: '大课间', start: 9 * 60 + 40, end: 10 * 60 + 10 },
+      { id: 'seg_demo_3', kind: 'class', name: '第3节', start: 10 * 60 + 10, end: 10 * 60 + 55 },
+      { id: 'seg_demo_break_3', kind: 'break', name: '课间', start: 10 * 60 + 55, end: 11 * 60 + 5 },
+      { id: 'seg_demo_4', kind: 'class', name: '第4节', start: 11 * 60 + 5, end: 11 * 60 + 50 },
+      { id: 'seg_demo_break_4', kind: 'break', name: '午休', start: 11 * 60 + 50, end: 13 * 60 + 30 },
+      { id: 'seg_demo_5', kind: 'class', name: '第5节', start: 13 * 60 + 30, end: 14 * 60 + 15 },
+      { id: 'seg_demo_break_5', kind: 'break', name: '课间', start: 14 * 60 + 15, end: 14 * 60 + 25 },
+      { id: 'seg_demo_6', kind: 'class', name: '第6节', start: 14 * 60 + 25, end: 15 * 60 + 10 },
+      { id: 'seg_demo_break_6', kind: 'break', name: '课间', start: 15 * 60 + 10, end: 15 * 60 + 20 },
+      { id: 'seg_demo_7', kind: 'class', name: '第7节', start: 15 * 60 + 20, end: 16 * 60 + 5 },
+    ]
+    const insertSegment = database.prepare(
+      `INSERT INTO schedule_segments(id, kind, name, start_minute, end_minute, days, reason, enabled, created_at, updated_at)
+       VALUES(?,?,?,?,?,?,?,1,?,?)`,
+    )
+    for (const segment of seedSegments) {
+      insertSegment.run(
+        segment.id,
+        segment.kind,
+        segment.name,
+        segment.start,
+        segment.end,
+        JSON.stringify([1, 2, 3, 4, 5]),
+        segment.reason ?? '',
+        iso(now),
+        iso(now),
+      )
+    }
+
+    /* --------------------------- 课程表（演示） ---------------------------
+     * 默认 14 门课程 + 周一至周五的示例课表；只填课程段，不种课程级开关。 */
+    ensureDefaultCourses()
+    const courseIdByName = new Map(
+      (
+        database.prepare('SELECT id, name FROM schedule_courses').all() as Array<{
+          id: string
+          name: string
+        }>
+      ).map((course) => [course.name, course.id]),
+    )
+    const weekPlan: Record<number, string[]> = {
+      1: ['语文', '数学', '英语', '物理', '化学', '体育', '周测'],
+      2: ['数学', '语文', '英语', '化学', '物理', '音乐', '地理'],
+      3: ['英语', '数学', '语文', '政治', '物理', '美术', '体育'],
+      4: ['物理', '化学', '语文', '数学', '英语', '心理', '地理'],
+      5: ['化学', '物理', '数学', '语文', '英语', '体育', '周测'],
+    }
+    const classSegmentIds = seedSegments
+      .filter((segment) => segment.kind === 'class')
+      .map((segment) => segment.id)
+    const insertEntry = database.prepare(
+      `INSERT INTO schedule_course_entries(weekday, segment_id, course_id, updated_at)
+       VALUES(?,?,?,?)`,
+    )
+    for (const [weekday, plan] of Object.entries(weekPlan)) {
+      plan.forEach((courseName, index) => {
+        const segmentId = classSegmentIds[index]
+        const courseId = courseIdByName.get(courseName)
+        if (!segmentId || !courseId) return
+        insertEntry.run(Number(weekday), segmentId, courseId, iso(now))
+      })
+    }
+
     /* ----------------------------- 设备 ----------------------------- */
     const deviceCount = 320
     const devices: SeedDevice[] = []
     const insertDevice = database.prepare(
       `INSERT INTO devices(sn, model, manufacturer, os_version, sdk_int, app_version,
-        version_code, channel, grade, first_seen_at, last_seen_at, total_sessions, total_opens)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        version_code, channel, grade, class_name, group_id, first_seen_at, last_seen_at, total_sessions, total_opens)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
 
     for (let i = 0; i < deviceCount; i += 1) {
@@ -738,6 +875,14 @@ export function seedDatabase(options: { reset: boolean }): {
         daysAgoMs(firstSeenDaysAgo) + randInt(7, 21) * 3_600_000,
       )
 
+      const grade = pick(GRADES)
+      const className = `${randInt(1, 6)}班`
+      let groupId: string | null = null
+      if (grade === '高一' && className === '1班') groupId = 'grp_demo_class_1'
+      else if (grade === '高二' && className === '2班') groupId = 'grp_demo_class_2'
+      else if (grade === '高三' && className === '3班') groupId = 'grp_demo_class_3'
+      else if (rng() < 0.06) groupId = 'grp_demo_exam'
+
       const device: SeedDevice = {
         id: `SN-${randomHex(12).toUpperCase()}`,
         model: hardware.model,
@@ -747,7 +892,9 @@ export function seedDatabase(options: { reset: boolean }): {
         version,
         versionCode,
         channel: isBeta ? 'beta' : 'stable',
-        grade: pick(GRADES),
+        grade,
+        className,
+        groupId,
         firstSeen,
         lastSeen: firstSeen,
         sessions: 0,
@@ -1035,6 +1182,8 @@ export function seedDatabase(options: { reset: boolean }): {
         device.versionCode,
         device.channel,
         device.grade,
+        device.className,
+        device.groupId,
         iso(device.firstSeen),
         iso(device.lastSeen),
         device.sessions,

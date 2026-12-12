@@ -11,6 +11,8 @@ import { ensureSeeded } from './seed.js'
 import { authRoutes } from './routes/auth.js'
 import { overviewRoutes } from './routes/overview.js'
 import { telemetryRoutes } from './routes/telemetry.js'
+import { groupRoutes } from './routes/groups.js'
+import { scheduleRoutes } from './routes/schedule.js'
 import { feedbackRoutes } from './routes/feedback.js'
 import { configRoutes } from './routes/config.js'
 import { auditRoutes, userRoutes } from './routes/users.js'
@@ -19,6 +21,7 @@ import { toolSyncRoutes } from './routes/tool-sync.js'
 import { clientRoutes } from './routes/client.js'
 import { contentRoutes } from './routes/content.js'
 import { ensureContentBaseline } from './content-domain.js'
+import { ensureDefaultCourses } from './schedule-domain.js'
 
 const PORT = Number(process.env.PORT ?? 8787)
 const HOST = process.env.HOST ?? '127.0.0.1'
@@ -33,6 +36,7 @@ async function main(): Promise<void> {
   if (
     migration.addedReasonColumn ||
     migration.addedDeviceContentColumns ||
+    migration.addedDeviceGroupColumns ||
     migration.droppedSchoolColumn ||
     migration.migratedOperatorUsers > 0 ||
     migration.revisionsNormalized > 0 ||
@@ -44,6 +48,7 @@ async function main(): Promise<void> {
         [
           migration.addedReasonColumn ? 'device_tool_overrides.reason' : '',
           migration.addedDeviceContentColumns ? 'devices.content_version' : '',
+          migration.addedDeviceGroupColumns ? 'devices.class_name/group_id' : '',
         ]
           .filter(Boolean)
           .join(' / ') || '无'
@@ -123,6 +128,8 @@ async function main(): Promise<void> {
   await app.register(authRoutes)
   await app.register(overviewRoutes)
   await app.register(telemetryRoutes)
+  await app.register(groupRoutes)
+  await app.register(scheduleRoutes)
   await app.register(feedbackRoutes)
   await app.register(configRoutes)
   await app.register(userRoutes)
@@ -134,6 +141,8 @@ async function main(): Promise<void> {
 
   // 内容基线（APK 内置版本）必须存在，否则第一版内容发布时无法推算版本号
   ensureContentBaseline()
+  // 课程目录：空库时补默认 14 门课程（已有课程时不覆盖）
+  ensureDefaultCourses()
 
   if (existsSync(WEB_DIST)) {
     await app.register(staticPlugin, { root: WEB_DIST, prefix: '/' })

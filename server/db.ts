@@ -82,6 +82,18 @@ CREATE TABLE IF NOT EXISTS api_keys (
   revoked_at TEXT
 );
 
+/* 设备分组：一台设备最多属于一个分组（班级 / 考场 / 机房），分组级工具开关见下方覆盖表 */
+CREATE TABLE IF NOT EXISTS device_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  description TEXT NOT NULL DEFAULT '',
+  tone TEXT NOT NULL DEFAULT 'brand',
+  created_by TEXT,
+  created_by_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS devices (
   sn TEXT PRIMARY KEY,
   model TEXT NOT NULL DEFAULT '',
@@ -92,6 +104,12 @@ CREATE TABLE IF NOT EXISTS devices (
   version_code INTEGER NOT NULL DEFAULT 0,
   channel TEXT NOT NULL DEFAULT 'stable',
   grade TEXT NOT NULL DEFAULT '',
+  /* 班级：与年级配合使用（如 高一 · 3班），由后台手工维护，客户端不上报 */
+  class_name TEXT NOT NULL DEFAULT '',
+  /* 所属分组；NULL 表示未分组 */
+  group_id TEXT,
+  /* 最近一次调整分组的时间：前台轮询据此判断是否需要重新拉取配置 */
+  group_changed_at TEXT NOT NULL DEFAULT '',
   first_seen_at TEXT NOT NULL,
   last_seen_at TEXT NOT NULL,
   total_sessions INTEGER NOT NULL DEFAULT 0,
@@ -187,6 +205,89 @@ CREATE TABLE IF NOT EXISTS device_tool_overrides (
   PRIMARY KEY (sn, tool_id)
 );
 CREATE INDEX IF NOT EXISTS idx_overrides_sn ON device_tool_overrides(sn);
+
+/* 分组级工具开关：优先于全局、低于单设备；保存即生效，不需要发布修订 */
+CREATE TABLE IF NOT EXISTS device_group_tool_overrides (
+  group_id TEXT NOT NULL REFERENCES device_groups(id) ON DELETE CASCADE,
+  tool_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  updated_by TEXT,
+  updated_by_name TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (group_id, tool_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_overrides_group ON device_group_tool_overrides(group_id);
+
+/* ---- 作息表：课程段 / 课间段，以及分时段工具开关 ----
+ * 时间一律按学校本地时区（Asia/Shanghai）的「当天第几分钟」保存，
+ * days 是 ISO 星期（1=周一 … 7=周日）的 JSON 数组，便于一条作息段只作用于部分星期。 */
+CREATE TABLE IF NOT EXISTS schedule_segments (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'class',
+  name TEXT NOT NULL,
+  start_minute INTEGER NOT NULL,
+  end_minute INTEGER NOT NULL,
+  days TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+  /* 该时段停用工具时下发给用户的提示语；空串则按课程段 / 课间段给默认文案 */
+  reason TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_segments_start ON schedule_segments(start_minute);
+
+/* 分时段工具开关：scope=global 时 group_id 固定为空串；scope=group 时指向 device_groups。
+ * 一行代表「某个时段内明确停用/启用某个工具」，没有行表示沿用默认（可用）。
+ * 保存即生效，不进入配置草稿、不发布修订。 */
+CREATE TABLE IF NOT EXISTS schedule_tool_rules (
+  scope TEXT NOT NULL DEFAULT 'global',
+  group_id TEXT NOT NULL DEFAULT '',
+  segment_id TEXT NOT NULL,
+  tool_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  updated_by TEXT,
+  updated_by_name TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (scope, group_id, segment_id, tool_id)
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_rules_scope ON schedule_tool_rules(scope, group_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_rules_segment ON schedule_tool_rules(segment_id);
+
+/* ---- 课程表：课程目录 + 星期×课程段的课程 + 课程级工具开关 ----
+ * 课程只填进「课程段」；同一个课程段在不同星期可以上不同课程。
+ * 课程级开关是最具体的一层：分组手动 > 分组时段 > 课程 > 全局时段 > 全局。 */
+CREATE TABLE IF NOT EXISTS schedule_courses (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  tone TEXT NOT NULL DEFAULT 'neutral',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  builtin INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS schedule_course_entries (
+  /* ISO 星期 1–7 */
+  weekday INTEGER NOT NULL,
+  segment_id TEXT NOT NULL,
+  course_id TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (weekday, segment_id)
+);
+CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id);
+
+CREATE TABLE IF NOT EXISTS schedule_course_tool_rules (
+  course_id TEXT NOT NULL,
+  tool_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  updated_by TEXT,
+  updated_by_name TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (course_id, tool_id)
+);
+CREATE INDEX IF NOT EXISTS idx_course_rules_course ON schedule_course_tool_rules(course_id);
 
 CREATE TABLE IF NOT EXISTS client_tools (
   tool_id TEXT PRIMARY KEY,

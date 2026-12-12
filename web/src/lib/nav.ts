@@ -1,8 +1,10 @@
 import {
   Activity,
+  CalendarClock,
   CloudUpload,
   CodeXml,
   Database,
+  FolderTree,
   GitCommitHorizontal,
   Inbox,
   LayoutDashboard,
@@ -60,6 +62,13 @@ export const NAV_GROUPS: NavGroup[] = [
         description: '校园平板清单与活跃状态',
       },
       {
+        to: '/telemetry/groups',
+        label: '设备分组',
+        icon: FolderTree,
+        permission: 'telemetry.view',
+        description: '按班级 / 场景分组并下发分组开关',
+      },
+      {
         to: '/telemetry/tools',
         label: '工具使用',
         icon: Wrench,
@@ -99,6 +108,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Power,
         permission: 'config.view',
         description: '逐工具启用、最低版本与提示语',
+      },
+      {
+        to: '/control/schedule',
+        label: '作息表',
+        icon: CalendarClock,
+        permission: 'config.view',
+        description: '课程段 / 课间段与分时段工具开关',
       },
       {
         to: '/control/announcements',
@@ -198,11 +214,17 @@ export const NAV_GROUPS: NavGroup[] = [
 export const PAGE_META: Record<string, { group: string; title: string; description: string }> = {
   '/': { group: '工作台', title: '概览', description: '遥测、反馈与云端配置的整体运行状况' },
   '/telemetry/devices': { group: '遥测数据', title: '设备', description: '校园平板的装机、活跃与版本分布' },
+  '/telemetry/groups': { group: '遥测数据', title: '设备分组', description: '按班级或使用场景分组，并下发分组级工具开关' },
   '/telemetry/tools': { group: '遥测数据', title: '工具使用', description: '各学科工具的使用频度、覆盖设备与异常' },
   '/telemetry/errors': { group: '遥测数据', title: '崩溃记录', description: '按异常签名聚合，便于定位与批量处理' },
   '/telemetry/events': { group: '遥测数据', title: '事件流', description: '客户端上报的原始事件与属性' },
   '/control': { group: '云端控制', title: '配置概览', description: '草稿、线上修订与下发内容' },
   '/control/tools': { group: '云端控制', title: '工具开关', description: '逐工具控制可见性与最低版本' },
+  '/control/schedule': {
+    group: '云端控制',
+    title: '作息表',
+    description: '课程段 / 课间段与分时段工具开关',
+  },
   '/control/announcements': { group: '云端控制', title: '公告', description: '首页横幅与维护通知的排期' },
   '/control/release': { group: '云端控制', title: '版本策略', description: '版本策略、强制更新与更新说明' },
   '/content': { group: '云端控制', title: '内容更新', description: '内容版本、文件下发与交互示意图推送' },

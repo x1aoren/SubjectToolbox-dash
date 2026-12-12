@@ -73,7 +73,32 @@ export interface ContentVersionDetail extends ContentVersionSummary {
 }
 
 /** 内置内容基线：APK 里自带的那一份，版本号与 assets/content/manifest.json 一致。 */
-export const BASELINE_VERSION = 6
+export const BASELINE_VERSION = 13
+
+/**
+ * 下一个内容版本号。
+ *
+ * 除了「上一版 / 库里最大版 / 基线」之外，还要看**设备上报过的版本**：
+ * 发过 1.2.1 之后如果只按基线 +1 算，新版本会小于设备已有的 13，
+ * 客户端拿到清单直接判定「已是最新」，后台以为发布成功、设备什么都没变
+ * ——这就是「显示同步了其实没同步」在内容侧的成因。
+ */
+function nextContentVersion(previous: number): number {
+  const latest = db()
+    .prepare('SELECT version FROM content_versions ORDER BY version DESC LIMIT 1')
+    .get() as { version: number } | undefined
+  const reported = db()
+    .prepare('SELECT MAX(content_version) AS v FROM devices')
+    .get() as { v: number | null } | undefined
+  return (
+    Math.max(
+      previous,
+      Number(latest?.version ?? 0),
+      BASELINE_VERSION,
+      Number(reported?.v ?? 0),
+    ) + 1
+  )
+}
 
 const CONTENT_ROOT = resolve(DATA_DIR, 'content')
 const BLOB_ROOT = resolve(CONTENT_ROOT, 'blobs')
@@ -495,11 +520,7 @@ export function publishContentVersion(
   ensureDirs()
   const database = db()
   const previous = activeVersion()
-
-  const latest = database
-    .prepare('SELECT version FROM content_versions ORDER BY version DESC LIMIT 1')
-    .get() as { version: number } | undefined
-  const nextVersion = Math.max(previous, Number(latest?.version ?? 0), BASELINE_VERSION) + 1
+  const nextVersion = nextContentVersion(previous)
 
   // 上一版的清单作为基础
   const carry = previous > 0 ? contentVersionDetail(previous) : null
@@ -700,10 +721,7 @@ export function rollbackContentVersion(
     ]),
   ].filter((path) => !targetPaths.has(path))
 
-  const latest = db()
-    .prepare('SELECT version FROM content_versions ORDER BY version DESC LIMIT 1')
-    .get() as { version: number } | undefined
-  const nextVersion = Math.max(previous, Number(latest?.version ?? 0), BASELINE_VERSION) + 1
+  const nextVersion = nextContentVersion(previous)
 
   const at = nowIso()
   tx((database) => {
@@ -788,7 +806,7 @@ export function ensureContentBaseline(): void {
       )
       .run(
         BASELINE_VERSION,
-        '随安装包内置的内容基线（1.1.1 / versionCode 3）',
+        `随安装包内置的内容基线（v1.2.1 清单 ${BASELINE_VERSION}）`,
         3,
         '[]',
         null,
@@ -796,12 +814,34 @@ export function ensureContentBaseline(): void {
         nowIso(),
       )
   }
-  if (activeVersion() === 0) {
+  const active = activeVersion()
+  if (active === 0) {
     db()
       .prepare(
         "INSERT INTO settings(key, value) VALUES('active_content_version', ?) " +
           'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       )
       .run(String(BASELINE_VERSION))
+    return
+  }
+
+  /*
+   * 发新版 APK 后基线版本会前进（6 → 13），但生效版本还停在旧基线上。
+   * 这时对外宣布的仍是旧版本号，设备上已有的内容反而「更新」，后台内容页也对不上。
+   * 只在生效版本本身就是一条系统基线（created_by 为空）时才向前对齐；
+   * 管理员真发布过的内容（created_by 非空）不动，避免把他们的更新顶掉。
+   */
+  if (active < BASELINE_VERSION) {
+    const row = db()
+      .prepare('SELECT created_by FROM content_versions WHERE version = ?')
+      .get(active) as { created_by: string | null } | undefined
+    if (row && !row.created_by) {
+      db()
+        .prepare(
+          "INSERT INTO settings(key, value) VALUES('active_content_version', ?) " +
+            'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        )
+        .run(String(BASELINE_VERSION))
+    }
   }
 }
