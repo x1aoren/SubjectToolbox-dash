@@ -14,15 +14,18 @@ import { TOOL_BY_ID } from '../catalog.js'
 import { groupOverrideMap, groupOverrideMark, overrideMap } from '../overrides.js'
 import {
   activeSegmentAt,
+  countEntriesByParity,
   listCourseEntries,
   listCourses,
   listScheduleSegments,
   loadScheduleContext,
   minuteLabel,
   resolveScheduleNow,
+  resolveWeekEntries,
   scheduleClock,
   scheduleFingerprint,
   schedulePublicPayload,
+  weekInfoAt,
   SCHEDULE_TIMEZONE,
   WEEKDAY_LABELS,
 } from '../schedule-domain.js'
@@ -340,9 +343,9 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
   })
 
   /**
-   * 课程表：客户端「课程表」工具一次拉全量——当前时间、作息段、课程目录、
-   * 全局默认课表与每个分组的课表（跟随全局的分组直接下发全局格子）。
-   * 一个班约 35 格，一次取回后切换班级不用再请求。
+   * 课程表：客户端「课程表」工具一次拉全量——当前时间、本周单双周、作息段、课程目录、
+   * 以及每个分组的单周 / 双周两套课表。
+   * 一个班约 35 格 × 2 套，一次取回后切换班级、切换星期都不用再请求。
    */
   app.get('/v1/schedule/timetable', async (request) => {
     authorizeClient(request, 'config')
@@ -354,6 +357,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     // ?at= 只在非生产环境生效：控制台与本地联调可以预览指定时刻的「当前课程」
     const { ms } = resolveScheduleNow(query.at)
     const clock = scheduleClock(ms)
+    const week = weekInfoAt(clock.dateKey)
     const device = sn
       ? (db().prepare('SELECT group_id FROM devices WHERE sn = ?').get(sn) as
           | { group_id: string | null }
@@ -369,22 +373,34 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
     const groupRows = db()
       .prepare('SELECT id, name FROM device_groups ORDER BY name COLLATE NOCASE ASC')
       .all() as Array<{ id: string; name: string }>
-    // 课表只按班级存：没有「全局默认课表」，未分组设备不返回任何课表
-    const sheets = groupRows.map((group) => ({
-      groupId: group.id,
-      name: group.name,
-      mode: 'custom',
-      entries: listCourseEntries(group.id),
-    }))
+    // 课表只按班级存：没有「全局默认课表」，未分组设备不返回任何课表。
+    // 单 / 双周是两套完整课表；某周一格都没排时 resolved 指向另一套（回退），
+    // 客户端据 resolvedParity 决定默认打开哪一张，剩下的由用户自己切。
+    const sheets = groupRows.map((group) => {
+      const all = listCourseEntries(group.id)
+      const counts = countEntriesByParity(all)
+      const resolved = resolveWeekEntries(all, week.parity)
+      return {
+        groupId: group.id,
+        name: group.name,
+        mode: 'custom',
+        counts,
+        /** 服务端认为本周该用哪一套（含回退结果） */
+        resolvedParity: resolved[0]?.weekParity ?? week.parity,
+        entries: all,
+      }
+    })
     const mySheet = sheets.find((sheet) => sheet.groupId === myGroupId) ?? null
     const myGroup = groupRows.find((group) => group.id === myGroupId) ?? null
     const activeHit = activeSegmentAt(segments, clock)
-    const activeEntry =
-      activeHit && mySheet
-        ? mySheet.entries.find(
-            (entry) => entry.weekday === clock.weekday && entry.segmentId === activeHit.segment.id,
-          )
-        : undefined
+    const activeEntry = mySheet
+      ? resolveWeekEntries(
+          mySheet.entries.filter((entry) => entry.groupId === mySheet.groupId),
+          week.parity,
+        ).find(
+          (entry) => entry.weekday === clock.weekday && entry.segmentId === activeHit?.segment.id,
+        )
+      : undefined
     return {
       ok: true,
       timezone: SCHEDULE_TIMEZONE,
@@ -394,6 +410,15 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
         weekdayLabel: WEEKDAY_LABELS[clock.weekday - 1] ?? '',
         date: clock.dateKey,
         minuteOfDay: clock.minuteOfDay,
+      },
+      /** 本周单双周：全校同一套计数 */
+      week: {
+        parity: week.parity,
+        label: week.label,
+        number: week.number,
+        monday: week.monday,
+        anchorMonday: week.anchorMonday,
+        anchorParity: week.anchorParity,
       },
       myGroup: {
         id: myGroup?.id ?? '',
@@ -418,6 +443,7 @@ export async function clientRoutes(app: FastifyInstance): Promise<void> {
             segmentName: activeHit.segment.name,
             kind: activeHit.segment.kind,
             courseId: activeEntry?.courseId ?? null,
+            weekParity: activeEntry?.weekParity ?? null,
           }
         : null,
     }

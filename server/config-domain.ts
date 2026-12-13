@@ -434,13 +434,17 @@ export interface EffectiveSchedule {
     weekday: number
     segmentId: string
     segmentName: string
+    /** 这节课来自单周还是双周课表 */
+    weekParity?: 'odd' | 'even'
   } | null
   globalRules: EffectiveScheduleRuleIndex
   groupRules?: EffectiveScheduleRuleIndex
   /** 当前课程的工具规则：toolId → rule */
   activeCourseRules?: Map<string, EffectiveScheduleRule>
   /** 课表来源：custom = 按班级的课表；none = 设备未分组，没有课表。旧版本会忽略该字段 */
-  courseTable?: { groupId: string; mode: 'custom' | 'none' }
+  courseTable?: { groupId: string; mode: 'custom' | 'none'; weekParity?: 'odd' | 'even' }
+  /** 本周是单周还是双周（全校统一计数），客户端可显示「单周 · 第 12 周」 */
+  week?: { parity: 'odd' | 'even'; label: string; number: number; monday: string }
   nextChangeAt?: string | null
   clock?: { time: string; weekday: number; dateKey: string }
 }
@@ -628,9 +632,12 @@ export function effectiveConfig(
                   weekday: schedule.activeCourse.weekday,
                   segmentId: schedule.activeCourse.segmentId,
                   segmentName: schedule.activeCourse.segmentName,
+                  weekParity: schedule.activeCourse.weekParity ?? 'odd',
                 }
               : null,
             courseTable: schedule.courseTable ?? { groupId: '', mode: 'none' },
+            // 单双周：全校同一套计数，客户端顶栏显示「单周 · 第 12 周」
+            week: schedule.week ?? null,
             nextChangeAt: schedule.nextChangeAt ?? null,
           },
         }

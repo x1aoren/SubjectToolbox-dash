@@ -10,7 +10,7 @@
  *  - 客户端没有新增字段依赖：服务端在 /v1/config 里直接算出 enabled，
  *    并把当前时段边界时间混入覆盖指纹，客户端 30–60 秒轮询即可在换段时自动刷新。
  */
-import { db, nowIso } from './db.js'
+import { db, getSetting, nowIso, setSetting } from './db.js'
 import { clampText, fail } from './http.js'
 import { IS_PRODUCTION } from './env.js'
 
@@ -56,10 +56,190 @@ export interface ScheduleCourse {
 export interface CourseEntry {
   /** 所属班级 / 分组（device_groups.id）；课表没有「全局」这一层 */
   groupId: string
+  /** 这套课程格属于单周还是双周（学校的课表每周轮换） */
+  weekParity: WeekParity
   weekday: number
   segmentId: string
   courseId: string
   updatedAt: string
+}
+
+/* ------------------------------------------------------------------ */
+/* 单双周轮换                                                          */
+/* ------------------------------------------------------------------ */
+
+export type WeekParity = 'odd' | 'even'
+
+export const WEEK_PARITY_LABELS: Record<WeekParity, string> = {
+  odd: '单周',
+  even: '双周',
+}
+
+/**
+ * 周次锚点：某个月的周一是单周还是双周。
+ *
+ * 学校每周轮换课表，全校共用同一套周次计数（不分班级），所以只要记一个锚点，
+ * 其余日期按「与锚点周一相差几个星期」推奇偶即可：
+ * 偶数周沿用锚点的奇偶，奇数周取反。
+ */
+export interface WeekRotation {
+  /** 锚点周的周一，YYYY-MM-DD（Asia/Shanghai） */
+  anchorMonday: string
+  /** 锚点那一周是单周还是双周 */
+  anchorParity: WeekParity
+}
+
+export interface WeekInfo extends WeekRotation {
+  /** 目标日期所在周的周一 */
+  monday: string
+  parity: WeekParity
+  /** 相对锚点的第几周：锚点周 = 第 1 周（早于锚点时为 0 或负数） */
+  number: number
+  /** 「单周 · 第 12 周」 */
+  label: string
+}
+
+const DEFAULT_WEEK_ANCHOR: WeekRotation = { anchorMonday: '2025-09-01', anchorParity: 'odd' }
+const SETTING_WEEK_ANCHOR = 'schedule_week_anchor'
+const SETTING_WEEK_ANCHOR_PARITY = 'schedule_week_anchor_parity'
+/** 本学期开始日期（任意一天）；没填过时退回旧锚点，升级后周次不变 */
+const SETTING_SEMESTER_START = 'schedule_semester_start'
+
+export interface SemesterInfo {
+  /** 本学期开始日期 YYYY-MM-DD（管理员填的那一天，可能不是周一） */
+  startDate: string
+  /** 第 1 周的周一 = 开学那天所在周的周一 */
+  week1Monday: string
+  /** 第 1 周是单周还是双周 */
+  week1Parity: WeekParity
+}
+
+function isDateKey(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+}
+
+function utcDayMs(dateKey: string): number {
+  return Date.parse(`${dateKey}T00:00:00.000Z`)
+}
+
+/** 该日期（按日历日，与时区无关）所在周的周一。 */
+export function mondayOf(dateKey: string): string {
+  const ms = utcDayMs(dateKey)
+  if (!Number.isFinite(ms)) return mondayOf(scheduleClock(Date.now()).dateKey)
+  const dow = new Date(ms).getUTCDay() === 0 ? 7 : new Date(ms).getUTCDay()
+  return new Date(ms - (dow - 1) * DAY_MS).toISOString().slice(0, 10)
+}
+
+function weeksBetween(fromMonday: string, toMonday: string): number {
+  return Math.round((utcDayMs(toMonday) - utcDayMs(fromMonday)) / (7 * DAY_MS))
+}
+
+export function getWeekRotation(): WeekRotation {
+  const semester = getSemester()
+  return { anchorMonday: semester.week1Monday, anchorParity: semester.week1Parity }
+}
+
+/** 校历：开学日期 + 第 1 周的单双周，全校共用一套。 */
+export function getSemester(): SemesterInfo {
+  const semesterStart = getSetting(SETTING_SEMESTER_START, '')
+  const anchorMonday = getSetting(SETTING_WEEK_ANCHOR, '')
+  const anchorParity = getSetting(SETTING_WEEK_ANCHOR_PARITY, '')
+  const startDate = isDateKey(semesterStart)
+    ? semesterStart
+    : isDateKey(anchorMonday)
+      ? anchorMonday
+      : DEFAULT_WEEK_ANCHOR.anchorMonday
+  return {
+    startDate,
+    week1Monday: mondayOf(startDate),
+    week1Parity: anchorParity === 'even' ? 'even' : 'odd',
+  }
+}
+
+/**
+ * 改校历。三件事互相独立，传哪个改哪个：
+ *  - `startDate`：本学期开始日期，开学那天所在周算第 1 周；
+ *  - `thisWeekParity`：直接指定「本周是单周还是双周」，反推出第 1 周的单双周，
+ *    其余所有周跟着对齐（长期生效，不是只改这一周）。
+ */
+export function setSemester(input: {
+  startDate?: string
+  thisWeekParity?: WeekParity
+}): SemesterInfo {
+  const current = getSemester()
+  const startDate = isDateKey(input.startDate) ? input.startDate : current.startDate
+  let week1Parity = current.week1Parity
+  if (input.thisWeekParity === 'odd' || input.thisWeekParity === 'even') {
+    // 本周距第 1 周是偶数周 → 本周与第 1 周同单双周；奇数周 → 相反（开学前的周同样适用）
+    const weeks = weeksBetween(mondayOf(startDate), mondayOf(scheduleClock(Date.now()).dateKey))
+    const sameAsWeek1 = weeks % 2 === 0
+    week1Parity = sameAsWeek1 ? input.thisWeekParity : otherParity(input.thisWeekParity)
+  }
+  setSetting(SETTING_SEMESTER_START, startDate)
+  setSetting(SETTING_WEEK_ANCHOR, mondayOf(startDate))
+  setSetting(SETTING_WEEK_ANCHOR_PARITY, week1Parity)
+  return { startDate, week1Monday: mondayOf(startDate), week1Parity }
+}
+
+function otherParity(parity: WeekParity): WeekParity {
+  return parity === 'odd' ? 'even' : 'odd'
+}
+
+export function setWeekRotation(input: {
+  /** 任意一天即可，会归一到那一周的周一 */
+  anchorDate?: string
+  anchorParity: WeekParity
+}): WeekRotation {
+  const anchorDate = isDateKey(input.anchorDate) ? input.anchorDate : scheduleClock(Date.now()).dateKey
+  const anchorMonday = mondayOf(anchorDate)
+  // 旧接口：锚点日期就当作开学日期存，周次计数统一从它所在的那一周起算
+  setSetting(SETTING_SEMESTER_START, anchorDate)
+  setSetting(SETTING_WEEK_ANCHOR, anchorMonday)
+  setSetting(SETTING_WEEK_ANCHOR_PARITY, input.anchorParity === 'even' ? 'even' : 'odd')
+  return { anchorMonday, anchorParity: input.anchorParity === 'even' ? 'even' : 'odd' }
+}
+
+/** 某个日期属于单周还是双周（全校同一套计数）。 */
+export function weekInfoAt(dateKey: string): WeekInfo {
+  const rotation = getWeekRotation()
+  const monday = mondayOf(dateKey)
+  const weeks = weeksBetween(rotation.anchorMonday, monday)
+  const parity: WeekParity =
+    weeks % 2 === 0 ? rotation.anchorParity : rotation.anchorParity === 'odd' ? 'even' : 'odd'
+  const number = weeks + 1
+  return {
+    ...rotation,
+    monday,
+    parity,
+    number,
+    // 开学日期之前的那几周不算教学周，但单双周照样按同一套推算，课表照常生效
+    label:
+      number >= 1
+        ? `${WEEK_PARITY_LABELS[parity]} · 第 ${number} 周`
+        : `尚未开学 · 按${WEEK_PARITY_LABELS[parity]}课表`,
+  }
+}
+
+/**
+ * 取出「某一周该用哪一套课程格」。
+ *
+ * 单 / 双周各自是一套完整的课表，但入门时老师往往只排一套：
+ *  - 当前奇偶周有格子 → 用它；
+ *  - 当前奇偶周一格都没有（例如双周还没排）→ 回退到另一套，等价于「每天同一张课表」；
+ *  - 两套都空 → 空课表。
+ * 部分填充时严格按当前那一套走，缺的格子显示「未安排」，由界面提示填充比例。
+ */
+export function resolveWeekEntries(entries: CourseEntry[], parity: WeekParity): CourseEntry[] {
+  const primary = entries.filter((entry) => entry.weekParity === parity)
+  if (primary.length > 0) return primary
+  return entries.filter((entry) => entry.weekParity !== parity)
+}
+
+/** 统计某个班两套课表各填了多少格（控制台与客户端提示用）。 */
+export function countEntriesByParity(entries: CourseEntry[]): Record<WeekParity, number> {
+  const counts: Record<WeekParity, number> = { odd: 0, even: 0 }
+  for (const entry of entries) counts[entry.weekParity] += 1
+  return counts
 }
 
 export interface ActiveCourse {
@@ -69,6 +249,8 @@ export interface ActiveCourse {
   weekday: number
   segmentId: string
   segmentName: string
+  /** 这节课来自单周还是双周的课表 */
+  weekParity: WeekParity
 }
 
 export interface ScheduleSegment {
@@ -121,13 +303,17 @@ export interface ScheduleContext {
   clock: ScheduleClock
   segments: ScheduleSegment[]
   courses: ScheduleCourse[]
-  /** 该设备所属班级的课程格；未分组设备没有课表（空数组） */
+  /** 本周（按当前单 / 双周）生效的课程格；未分组设备没有课表（空数组） */
   entries: CourseEntry[]
+  /** 本班两套课表里属于「另一套」的课程格，控制台可以对照着排 */
+  otherWeekEntries: CourseEntry[]
+  /** 本周是单周还是双周 */
+  week: WeekInfo
   /** custom = 按班级的课表；none = 设备未分组，没有课表 */
   courseMode: 'custom' | 'none'
   courseGroupId: string
   /** 与 config-domain.EffectiveSchedule.courseTable 对齐，直接透传给客户端 */
-  courseTable: { groupId: string; mode: 'custom' | 'none' }
+  courseTable: { groupId: string; mode: 'custom' | 'none'; weekParity?: WeekParity }
   active: ActiveSegment | null
   activeCourse: ActiveCourse | null
   globalRules: ScheduleRuleIndex
@@ -143,6 +329,8 @@ export interface ScheduleFingerprint {
   activeSegmentKind: SegmentKind | null
   activeCourseId: string | null
   activeCourseName: string | null
+  /** 当前这节课来自单周还是双周课表（跨周换表时指纹随之变化） */
+  activeCourseWeekParity: WeekParity | null
   /** 当前时段开始时间；换段 / 下课时客户端靠它发现需要重拉配置 */
   segmentStartAt: string | null
   nextChangeAt: string | null
@@ -382,14 +570,33 @@ export function deleteCourse(id: string): {
 /* 分班课表                                                            */
 /* ------------------------------------------------------------------ */
 
-export function listCourseEntries(groupId?: string | null): CourseEntry[] {
+function parityOf(value: unknown): WeekParity {
+  return value === 'even' ? 'even' : 'odd'
+}
+
+export function listCourseEntries(
+  groupId?: string | null,
+  parity?: WeekParity | null,
+): CourseEntry[] {
+  const where: string[] = []
+  const params: Array<string | number> = []
+  if (groupId !== undefined && groupId !== null) {
+    where.push('group_id = ?')
+    params.push(groupId)
+  }
+  if (parity) {
+    where.push('week_parity = ?')
+    params.push(parity)
+  }
   const rows = db()
     .prepare(
-      `SELECT group_id, weekday, segment_id, course_id, updated_at FROM schedule_course_entries
-       ${groupId === undefined ? '' : 'WHERE group_id = ?'}`,
+      `SELECT group_id, week_parity, weekday, segment_id, course_id, updated_at
+       FROM schedule_course_entries
+       ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}`,
     )
-    .all(...(groupId === undefined ? [] : [groupId])) as Array<{
+    .all(...params) as Array<{
     group_id: string
+    week_parity: string
     weekday: number
     segment_id: string
     course_id: string
@@ -397,6 +604,7 @@ export function listCourseEntries(groupId?: string | null): CourseEntry[] {
   }>
   return rows.map((row) => ({
     groupId: row.group_id ?? '',
+    weekParity: parityOf(row.week_parity),
     weekday: Number(row.weekday),
     segmentId: row.segment_id,
     courseId: row.course_id,
@@ -420,9 +628,12 @@ function assertCourseSlot(weekday: number, segmentId: string): ScheduleSegment {
 /**
  * 填一个课程格。课表一律挂在某个班 / 分组下（`group_id`），没有「全局课表」这一层：
  * 没选班级就不能填，未分组的设备也就没有课表。
+ *
+ * `weekParity` 指这套格子属于单周还是双周；不传时落到单周（第一套课表）。
  */
 export function setCourseEntry(input: {
   groupId?: string
+  weekParity?: WeekParity | string
   weekday: number
   segmentId: string
   courseId: string | null
@@ -433,28 +644,31 @@ export function setCourseEntry(input: {
     .prepare('SELECT id FROM device_groups WHERE id = ?')
     .get(groupId) as { id: string } | undefined
   if (!group) fail(404, 'not_found', '分组不存在')
+  const weekParity = parityOf(input.weekParity)
   assertCourseSlot(input.weekday, input.segmentId)
   if (!input.courseId) {
     db()
       .prepare(
-        'DELETE FROM schedule_course_entries WHERE group_id = ? AND weekday = ? AND segment_id = ?',
+        `DELETE FROM schedule_course_entries
+         WHERE group_id = ? AND week_parity = ? AND weekday = ? AND segment_id = ?`,
       )
-      .run(groupId, input.weekday, input.segmentId)
+      .run(groupId, weekParity, input.weekday, input.segmentId)
     return null
   }
   if (!getCourse(input.courseId)) fail(400, 'unknown_course', '课程不存在')
   const at = nowIso()
   db()
     .prepare(
-      `INSERT INTO schedule_course_entries(group_id, weekday, segment_id, course_id, updated_at)
-       VALUES(?,?,?,?,?)
-       ON CONFLICT(group_id, weekday, segment_id) DO UPDATE SET
+      `INSERT INTO schedule_course_entries(group_id, week_parity, weekday, segment_id, course_id, updated_at)
+       VALUES(?,?,?,?,?,?)
+       ON CONFLICT(group_id, week_parity, weekday, segment_id) DO UPDATE SET
          course_id = excluded.course_id,
          updated_at = excluded.updated_at`,
     )
-    .run(groupId, input.weekday, input.segmentId, input.courseId, at)
+    .run(groupId, weekParity, input.weekday, input.segmentId, input.courseId, at)
   return {
     groupId,
+    weekParity,
     weekday: input.weekday,
     segmentId: input.segmentId,
     courseId: input.courseId,
@@ -462,16 +676,68 @@ export function setCourseEntry(input: {
   }
 }
 
-/** 清空某个班的课表；[weekday] 省略表示清整周。 */
-export function clearCourseEntries(groupId: string, weekday?: number): number {
+/**
+ * 清空某个班的课表：`weekParity` 省略表示单双周两套都清，
+ * `weekday` 省略表示清整周。
+ */
+export function clearCourseEntries(
+  groupId: string,
+  weekday?: number,
+  weekParity?: WeekParity | null,
+): number {
   if (!groupId) fail(400, 'missing_group', '请先选择班级')
   const params: Array<string | number> = [groupId]
   let sql = 'DELETE FROM schedule_course_entries WHERE group_id = ?'
+  if (weekParity) {
+    sql += ' AND week_parity = ?'
+    params.push(weekParity)
+  }
   if (weekday !== undefined) {
     sql += ' AND weekday = ?'
     params.push(weekday)
   }
   return Number(db().prepare(sql).run(...params).changes ?? 0)
+}
+
+/** 把一个班的一张课表复制到另一个周次（常用于「以单周为模板生成双周」）。 */
+export function copyCourseEntries(input: {
+  groupId: string
+  from: WeekParity
+  to: WeekParity
+  /** true = 覆盖目标周次已有内容（先清空）；false = 只补目标周次还空着的格子 */
+  overwrite: boolean
+}): { written: number; removed: number } {
+  const groupId = (input.groupId ?? '').trim()
+  if (!groupId) fail(400, 'missing_group', '请先选择班级')
+  if (input.from === input.to) fail(400, 'same_parity', '源周次和目标周次不能相同')
+  const source = listCourseEntries(groupId, input.from)
+  const target = listCourseEntries(groupId, input.to)
+  let removed = 0
+  if (input.overwrite) removed = clearCourseEntries(groupId, undefined, input.to)
+  const existing = new Set(target.map((entry) => `${entry.weekday}:${entry.segmentId}`))
+  const at = nowIso()
+  const insert = db().prepare(
+    `INSERT INTO schedule_course_entries(group_id, week_parity, weekday, segment_id, course_id, updated_at)
+     VALUES(?,?,?,?,?,?)
+     ON CONFLICT(group_id, week_parity, weekday, segment_id) DO UPDATE SET
+       course_id = excluded.course_id,
+       updated_at = excluded.updated_at`,
+  )
+  let written = 0
+  db().exec('BEGIN')
+  try {
+    for (const entry of source) {
+      // 只补空：目标里已有的格子保留老师单独为这一周排的课
+      if (!input.overwrite && existing.has(`${entry.weekday}:${entry.segmentId}`)) continue
+      insert.run(groupId, input.to, entry.weekday, entry.segmentId, entry.courseId, at)
+      written += 1
+    }
+    db().exec('COMMIT')
+  } catch (error) {
+    db().exec('ROLLBACK')
+    throw error
+  }
+  return { written, removed }
 }
 
 /** 分组被删除时连带清掉它的课表。 */
@@ -504,6 +770,7 @@ function activeCourseFor(
     weekday: clock.weekday,
     segmentId: hit.segment.id,
     segmentName: hit.segment.name,
+    weekParity: entry.weekParity,
   }
 }
 
@@ -694,11 +961,16 @@ export function nextTransitionAt(
 export function loadScheduleContext(nowMs: number, groupId?: string | null): ScheduleContext {
   const segments = listScheduleSegments()
   const courses = listCourses()
+  const clock = scheduleClock(nowMs)
+  const week = weekInfoAt(clock.dateKey)
   const courseGroupId = groupId ?? ''
   const courseMode: 'custom' | 'none' = courseGroupId ? 'custom' : 'none'
-  // 课表只按班级存：未分组设备没有任何课程格，服务端不会退回「全局课表」
-  const entries = courseGroupId ? listCourseEntries(courseGroupId) : []
-  const clock = scheduleClock(nowMs)
+  // 课表只按班级存：未分组设备没有任何课程格，服务端不会退回「全局课表」。
+  // 单 / 双周两套里取本周那一套（另一套一格都没排时回退，等价于每天都同一张）。
+  const allEntries = courseGroupId ? listCourseEntries(courseGroupId) : []
+  const entries = resolveWeekEntries(allEntries, week.parity)
+  const activeParity = entries[0]?.weekParity ?? week.parity
+  const otherWeekEntries = allEntries.filter((entry) => entry.weekParity !== activeParity)
   const activeHit = activeSegmentAt(segments, clock)
   const active: ActiveSegment | null = activeHit
     ? {
@@ -718,9 +990,11 @@ export function loadScheduleContext(nowMs: number, groupId?: string | null): Sch
     segments,
     courses,
     entries,
+    otherWeekEntries,
+    week,
     courseMode,
     courseGroupId,
-    courseTable: { groupId: courseGroupId, mode: courseMode },
+    courseTable: { groupId: courseGroupId, mode: courseMode, weekParity: activeParity },
     active,
     activeCourse,
     globalRules: loadRuleIndex('global', ''),
@@ -739,6 +1013,13 @@ export function schedulePublicPayload(context: ScheduleContext) {
     date: context.clock.dateKey,
     // 课表来源：分组独立课表 / 全局默认课表，便于控制台与客户端排查「这节课为什么不一样」
     courseTable: context.courseTable,
+    // 本周是单周还是双周：客户端顶栏直接显示「单周 · 第 12 周」
+    week: {
+      parity: context.week.parity,
+      label: context.week.label,
+      number: context.week.number,
+      monday: context.week.monday,
+    },
     activeSegment: context.active
       ? {
           id: context.active.segmentId,
@@ -758,6 +1039,7 @@ export function schedulePublicPayload(context: ScheduleContext) {
           weekday: context.activeCourse.weekday,
           segmentId: context.activeCourse.segmentId,
           segmentName: context.activeCourse.segmentName,
+          weekParity: context.activeCourse.weekParity,
         }
       : null,
     nextChangeAt: context.nextChangeAt,
@@ -775,8 +1057,11 @@ export function schedulePublicPayload(context: ScheduleContext) {
 export function scheduleFingerprint(nowMs: number, groupId?: string | null): ScheduleFingerprint {
   const segments = listScheduleSegments()
   const courses = listCourses()
-  const entries = groupId ? listCourseEntries(groupId) : []
   const clock = scheduleClock(nowMs)
+  const week = weekInfoAt(clock.dateKey)
+  // 单 / 双周决定用哪一套课程格：跨周（周一 00:00）时指纹必须变化，
+  // 否则客户端会一直用上一周那张课表，直到有人改配置。
+  const entries = groupId ? resolveWeekEntries(listCourseEntries(groupId), week.parity) : []
   const activeHit = activeSegmentAt(segments, clock)
   const activeCourse = activeCourseFor(segments, clock, entries, courses)
   const globalRows = db()
@@ -807,6 +1092,7 @@ export function scheduleFingerprint(nowMs: number, groupId?: string | null): Sch
     activeSegmentKind: activeHit?.segment.kind ?? null,
     activeCourseId: activeCourse?.courseId ?? null,
     activeCourseName: activeCourse?.courseName ?? null,
+    activeCourseWeekParity: activeCourse?.weekParity ?? null,
     segmentStartAt: activeHit?.startAt ?? null,
     nextChangeAt: nextTransitionAt(segments, clock),
   }
@@ -814,6 +1100,8 @@ export function scheduleFingerprint(nowMs: number, groupId?: string | null): Sch
     return { ...base, ruleCount: 0, updatedAt: null }
   }
   const stamps: string[] = []
+  // 本周的周一：跨周（单双周可能互换、课程格整套换掉）时指纹随之变化
+  stamps.push(`${week.monday}T00:00:00.000+08:00`)
   const boundary = latestBoundaryAt(segments, clock)
   if (boundary) stamps.push(boundary)
   for (const segment of segments) stamps.push(segment.updatedAt)

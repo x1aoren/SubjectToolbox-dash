@@ -276,7 +276,10 @@ pnpm screenshot  # 用本机 Edge 截取各页面（开发自检用）
 | GET/POST/PATCH/DELETE | `/api/schedule`、`/api/schedule/segments`、`/api/schedule/segments/:id` | `config.view` / `schedule.manage`（作息段） |
 | GET/PUT/DELETE | `/api/schedule/overrides` | `config.view` / `schedule.manage`（分时段开关，含全局 / 分组；保存即生效） |
 | GET/POST/PATCH/DELETE | `/api/schedule/courses`、`/api/schedule/courses/:id` | `config.view` / `schedule.manage`（课程目录，删除需 `?confirm=1`） |
-| PUT/DELETE | `/api/schedule/entries` | `schedule.manage`（按 `groupId` 填格 / 清空该班课表，未带班级会拒绝） |
+| PUT/DELETE | `/api/schedule/entries` | `schedule.manage`（按 `groupId` 填格 / 清空该班课表，未带班级会拒绝；可带 `weekParity=odd\|even`，单周、双周各一套） |
+| POST | `/api/schedule/entries/copy-week` | `schedule.manage`（`{ groupId, from, to, overwrite }`：把一套课表复制到另一套，`overwrite=false` 只补空格） |
+| GET/PUT | `/api/schedule/semester` | `config.view` / `schedule.manage`（校历：`startDate` = 本学期开始日期，开学那天所在周算第 1 周；`thisWeekParity` = 指定本周是单周还是双周，其余周自动对齐。全校共用，只改周次计数不动课程格） |
+| GET/PUT | `/api/schedule/week` | `config.view` / `schedule.manage`（旧版周次锚点接口，仍可用；新页面请用 `/api/schedule/semester`） |
 | GET/PUT/DELETE | `/api/schedule/course-overrides` | `config.view` / `schedule.manage`（课程级工具开关，保存即生效） |
 | GET/PUT/DELETE | `/api/devices/:sn/overrides` | `config.view` / `device.control`（PUT 可带 `reason` / `note`） |
 | GET | `/api/tools/sync`、`/api/tools/overrides/summary` | `config.view` |

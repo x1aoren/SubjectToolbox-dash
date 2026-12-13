@@ -18,6 +18,8 @@ export interface MigrationResult {
   addedDeviceContentColumns: boolean
   addedDeviceGroupColumns: boolean
   rebuiltCourseEntries: boolean
+  /** 本次启动给 schedule_course_entries 补上了 week_parity（单 / 双周课表）主键 */
+  rebuiltCourseEntryParity: boolean
   /** 本次启动清掉的「全局课表」课程格数量（0 表示本来就没有） */
   droppedGlobalEntries: number
   droppedSchoolColumn: boolean
@@ -48,6 +50,7 @@ export function runMigrations(): MigrationResult {
     addedDeviceContentColumns: false,
     addedDeviceGroupColumns: false,
     rebuiltCourseEntries: false,
+    rebuiltCourseEntryParity: false,
     droppedGlobalEntries: 0,
     droppedSchoolColumn: false,
     migratedOperatorUsers: 0,
@@ -196,6 +199,52 @@ export function runMigrations(): MigrationResult {
     database.exec('DROP TABLE IF EXISTS schedule_course_profiles')
   } catch (error) {
     console.error('[migrate] 清理全局课表失败', error)
+  }
+
+  // 1b-6) schedule_course_entries 增加 week_parity 维度（单 / 双周轮换课表）。
+  // 主键里多了这一列，同样只能重建表：老库里的课程格全部落到单周（odd），
+  // 「双周没排」时服务端会自动回退到单周，所以升级后课表看起来完全不变。
+  try {
+    const columns = tableColumns('schedule_course_entries')
+    if (columns.length > 0 && !columns.includes('week_parity')) {
+      database.exec('PRAGMA foreign_keys = OFF;')
+      database.exec('BEGIN')
+      try {
+        database.exec(`
+          CREATE TABLE schedule_course_entries_v3 (
+            group_id TEXT NOT NULL DEFAULT '',
+            week_parity TEXT NOT NULL DEFAULT 'odd',
+            weekday INTEGER NOT NULL,
+            segment_id TEXT NOT NULL,
+            course_id TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (group_id, week_parity, weekday, segment_id)
+          )`)
+        database.exec(`
+          INSERT INTO schedule_course_entries_v3(group_id, week_parity, weekday, segment_id, course_id, updated_at)
+          SELECT group_id, 'odd', weekday, segment_id, course_id, updated_at FROM schedule_course_entries`)
+        database.exec('DROP TABLE schedule_course_entries')
+        database.exec('ALTER TABLE schedule_course_entries_v3 RENAME TO schedule_course_entries')
+        database.exec(
+          'CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id)',
+        )
+        database.exec(
+          'CREATE INDEX IF NOT EXISTS idx_schedule_entries_group ON schedule_course_entries(group_id)',
+        )
+        database.exec(
+          'CREATE INDEX IF NOT EXISTS idx_schedule_entries_parity ON schedule_course_entries(group_id, week_parity)',
+        )
+        database.exec('COMMIT')
+        result.rebuiltCourseEntryParity = true
+      } catch (error) {
+        database.exec('ROLLBACK')
+        throw error
+      } finally {
+        database.exec('PRAGMA foreign_keys = ON;')
+      }
+    }
+  } catch (error) {
+    console.error('[migrate] 重建 schedule_course_entries（单双周课表）失败', error)
   }
 
   // 1c) 移除 devices.school：后台只服务本校，不再区分学校

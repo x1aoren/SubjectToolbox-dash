@@ -22,10 +22,13 @@ import { managedDiagramTools } from '../content-domain.js'
 import { groupOverrideMap, isKnownToolId } from '../overrides.js'
 import {
   WEEKDAY_LABELS,
+  WEEK_PARITY_LABELS,
   clearCourseEntries,
   clearCourseRules,
   clearScheduleRules,
+  copyCourseEntries,
   countCourseRules,
+  countEntriesByParity,
   countScheduleRules,
   createCourse,
   createScheduleSegment,
@@ -33,18 +36,25 @@ import {
   deleteScheduleSegment,
   getCourse,
   getScheduleSegment,
+  getWeekRotation,
+  getSemester,
+  setSemester,
   listCourseEntries,
   listCourses,
   loadScheduleContext,
   minuteLabel,
   resolveScheduleNow,
+  scheduleClock,
   segmentJson,
   setCourseEntry,
   setCourseRules,
   setScheduleRules,
+  setWeekRotation,
   updateCourse,
   updateScheduleSegment,
+  weekInfoAt,
   type ScheduleContext,
+  type WeekParity,
 } from '../schedule-domain.js'
 
 type Row = Record<string, unknown>
@@ -114,6 +124,25 @@ function activeCoursePayload(context: ScheduleContext) {
   }
 }
 
+/* ------------------------------ 单双周 ------------------------------ */
+
+function weekPayload(nowMs: number) {
+  const week = weekInfoAt(scheduleClock(nowMs).dateKey)
+  const rotation = getWeekRotation()
+  return {
+    ...week,
+    /** 当前生效的锚点（改锚点后全校周次奇偶会整体调换） */
+    rotation,
+    /** 本学期开始日期（没设过时等于锚点周一） */
+    semesterStart: getSemester().startDate,
+    parityLabels: WEEK_PARITY_LABELS,
+  }
+}
+
+function parityParam(value: unknown): WeekParity | null {
+  return value === 'odd' || value === 'even' ? value : null
+}
+
 /** 作息段 / 课程 / 当前时段 + 规则规模；控制台「作息表」页用。 */
 function schedulePayload(nowMs: number, simulated: boolean, courseGroupId = '') {
   const context = loadScheduleContext(nowMs, courseGroupId || null)
@@ -138,12 +167,20 @@ function schedulePayload(nowMs: number, simulated: boolean, courseGroupId = '') 
   return {
     segments,
     courses: context.courses,
-    /** 全部课程格（按班级 / 分组），控制台据此切换查看与编辑某一个班 */
+    /** 全部课程格（按班级 / 分组 + 单双周），控制台据此切换查看与编辑某一个班 */
     entries: listCourseEntries(),
+    /** 本周（含回退结果）生效的课程格，与客户端看到的一致 */
+    weekEntries: context.entries,
+    otherWeekEntries: context.otherWeekEntries,
+    week: weekPayload(nowMs),
     courseScope: {
       groupId: courseGroupId,
       groupName: group?.name ?? '',
       mode: context.courseMode,
+      /** 本班每一套课表填了多少格；控制台用来提示「双周还没排」 */
+      counts: courseGroupId
+        ? countEntriesByParity(listCourseEntries(courseGroupId))
+        : { odd: 0, even: 0 },
     },
     current: currentPayload(context),
     activeCourse: activeCoursePayload(context),
@@ -602,13 +639,14 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
     const body = (request.body ?? {}) as Row
     const groupId = clampText(body.groupId, 50)
     const group = groupId ? groupRow(groupId) : null
+    const weekParity: WeekParity = parityParam(body.weekParity) ?? 'odd'
     const weekday = Number(body.weekday)
     const segmentId = clampText(body.segmentId, 60)
     const courseId = body.courseId ? clampText(body.courseId, 60) : null
-    const entry = setCourseEntry({ groupId, weekday, segmentId, courseId })
+    const entry = setCourseEntry({ groupId, weekParity, weekday, segmentId, courseId })
     const segment = getScheduleSegment(segmentId)
     const course = courseId ? getCourse(courseId) : null
-    const scopeLabel = group ? `「${group.name}」课表` : '全局默认课表'
+    const scopeLabel = `${group ? `「${group.name}」` : ''}${WEEK_PARITY_LABELS[weekParity]}课表`
     audit(
       request,
       user,
@@ -620,7 +658,11 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
         ? `${scopeLabel} 周${weekday} ${segment?.name ?? segmentId} 填入「${course?.name ?? courseId}」`
         : `${scopeLabel} 清空周${weekday} ${segment?.name ?? segmentId} 的课程`,
     )
-    return { entry, entries: listCourseEntries() }
+    return {
+      entry,
+      entries: listCourseEntries(),
+      counts: groupId ? countEntriesByParity(listCourseEntries(groupId)) : { odd: 0, even: 0 },
+    }
   })
 
   app.delete('/api/schedule/entries', async (request) => {
@@ -631,11 +673,14 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
     }
     const groupId = clampText(query.groupId, 50)
     const group = groupId ? groupRow(groupId) : null
+    // 不传 weekParity 表示单双周两套一起清（「清空本班课表」的语义）
+    const weekParity = parityParam(query.weekParity)
     const weekdayRaw = Number(query.weekday)
     const weekday =
       Number.isInteger(weekdayRaw) && weekdayRaw >= 1 && weekdayRaw <= 7 ? weekdayRaw : undefined
-    const removed = clearCourseEntries(groupId, weekday)
-    const scopeLabel = group ? `「${group.name}」课表` : '全局默认课表'
+    const removed = clearCourseEntries(groupId, weekday, weekParity)
+    const parityLabel = weekParity ? WEEK_PARITY_LABELS[weekParity] : '单双周'
+    const scopeLabel = `${group ? `「${group.name}」` : ''}${parityLabel}课表`
     audit(
       request,
       user,
@@ -645,7 +690,128 @@ export async function scheduleRoutes(app: FastifyInstance): Promise<void> {
       group ? group.name : weekday ? `周${weekday}课程表` : '整周课程表',
       `清空${scopeLabel}${weekday ? ` 周${weekday}` : '整周'}（${removed} 个格子）`,
     )
-    return { ok: true, removed, entries: listCourseEntries() }
+    return {
+      ok: true,
+      removed,
+      entries: listCourseEntries(),
+      counts: groupId ? countEntriesByParity(listCourseEntries(groupId)) : { odd: 0, even: 0 },
+    }
+  })
+
+  /**
+   * 把一套课表复制到另一个周次：老师常常是「单周排好 → 复制成双周 → 再改几格」，
+   * overwrite=false 只补目标里还空着的格子，已经被单独排过的格子不会被覆盖。
+   */
+  app.post('/api/schedule/entries/copy-week', async (request) => {
+    const user = requirePermission(request, 'schedule.manage')
+    const body = (request.body ?? {}) as Row
+    const groupId = clampText(body.groupId, 50)
+    if (!groupId) fail(400, 'missing_group', '请先选择班级')
+    const group = groupRow(groupId)
+    const from = parityParam(body.from)
+    const to = parityParam(body.to)
+    if (!from || !to) fail(400, 'invalid_parity', '来源与目标必须是单周或双周')
+    const overwrite = Boolean(body.overwrite)
+    const { written, removed } = copyCourseEntries({ groupId, from, to, overwrite })
+    audit(
+      request,
+      user,
+      'schedule.entry',
+      'device_group',
+      groupId,
+      group.name,
+      `把「${group.name}」的${WEEK_PARITY_LABELS[from]}课表复制到${WEEK_PARITY_LABELS[to]}` +
+        `（${written} 格${overwrite ? `，先清掉 ${removed} 格` : '，只补空格'}）`,
+    )
+    return {
+      ok: true,
+      written,
+      removed,
+      entries: listCourseEntries(),
+      counts: countEntriesByParity(listCourseEntries(groupId)),
+    }
+  })
+
+  /* ---------------------------- 单双周锚点 ---------------------------- */
+
+  app.get('/api/schedule/week', async (request) => {
+    requirePermission(request, 'config.view')
+    const query = request.query as Row
+    const { ms, simulated } = resolveScheduleNow(query.at)
+    return { week: weekPayload(ms), simulated, now: scheduleClock(ms).dateKey }
+  })
+
+  /**
+   * 设定周次锚点：指出某一周的周一是单周还是双周，全校按此推算。
+   * 只保存日期 + 奇偶，不改动任何课程格。
+   */
+  app.put('/api/schedule/week', async (request) => {
+    const user = requirePermission(request, 'schedule.manage')
+    const body = (request.body ?? {}) as Row
+    const anchorParity = parityParam(body.anchorParity)
+    if (!anchorParity) fail(400, 'invalid_parity', '锚点周必须是单周或双周')
+    const anchorDate = clampText(body.anchorDate, 10)
+    const before = getWeekRotation()
+    const rotation = setWeekRotation({ anchorDate: anchorDate || undefined, anchorParity })
+    audit(
+      request,
+      user,
+      'schedule.week',
+      'settings',
+      'schedule_week_anchor',
+      '单双周锚点',
+      `把 ${rotation.anchorMonday} 起的这一周设为${WEEK_PARITY_LABELS[rotation.anchorParity]}` +
+        `（原为 ${before.anchorMonday} 起是${WEEK_PARITY_LABELS[before.anchorParity]}）`,
+    )
+    const { ms, simulated } = resolveScheduleNow(body.at)
+    return { week: weekPayload(ms), simulated }
+  })
+
+  /* ----------------------------- 校历 ----------------------------- */
+
+  app.get('/api/schedule/semester', async (request) => {
+    requirePermission(request, 'config.view')
+    return { semester: getSemester(), week: weekPayload(Date.now()) }
+  })
+
+  /**
+   * 改校历：`startDate` = 本学期开始日期（开学那天所在周算第 1 周）；
+   * `thisWeekParity` = 直接指定本周是单周还是双周，系统反推第 1 周的单双周。
+   * 只改周次计数，不动任何课程格。
+   */
+  app.put('/api/schedule/semester', async (request) => {
+    const user = requirePermission(request, 'schedule.manage')
+    const body = (request.body ?? {}) as Row
+    const startDate = clampText(body.startDate, 10)
+    const thisWeekParity = parityParam(body.thisWeekParity)
+    if (!startDate && !thisWeekParity) {
+      fail(400, 'empty_semester', '请提供本学期开始日期或本周的单双周')
+    }
+    if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+      fail(400, 'invalid_date', '开学日期格式应为 YYYY-MM-DD')
+    }
+    const before = getSemester()
+    const semester = setSemester({
+      startDate: startDate || undefined,
+      thisWeekParity: thisWeekParity ?? undefined,
+    })
+    const changes: string[] = []
+    if (before.startDate !== semester.startDate) {
+      changes.push(`开学日期 ${before.startDate} → ${semester.startDate}`)
+    }
+    if (before.week1Parity !== semester.week1Parity) {
+      changes.push(`第 1 周 ${WEEK_PARITY_LABELS[before.week1Parity]} → ${WEEK_PARITY_LABELS[semester.week1Parity]}`)
+    }
+    audit(
+      request,
+      user,
+      'schedule.semester',
+      'settings',
+      'schedule_semester_start',
+      '校历设置',
+      changes.length > 0 ? changes.join('；') : '未产生变化',
+    )
+    return { semester, week: weekPayload(Date.now()) }
   })
 
   /* ------------------------- 分组课表模式 ------------------------- */

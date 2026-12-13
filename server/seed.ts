@@ -850,16 +850,20 @@ export function seedDatabase(options: { reset: boolean }): {
       .filter((segment) => segment.kind === 'class')
       .map((segment) => segment.id)
     const insertEntry = database.prepare(
-      `INSERT INTO schedule_course_entries(group_id, weekday, segment_id, course_id, updated_at)
-       VALUES(?,?,?,?,?)`,
+      `INSERT INTO schedule_course_entries(group_id, week_parity, weekday, segment_id, course_id, updated_at)
+       VALUES(?,?,?,?,?,?)`,
     )
-    const insertPlan = (groupId: string, plan: Record<number, string[]>): void => {
+    const insertPlan = (
+      groupId: string,
+      plan: Record<number, string[]>,
+      weekParity: 'odd' | 'even' = 'odd',
+    ): void => {
       for (const [weekday, dayCourses] of Object.entries(plan)) {
         dayCourses.forEach((courseName, index) => {
           const segmentId = classSegmentIds[index]
           const courseId = courseIdByName.get(courseName)
           if (!segmentId || !courseId) return
-          insertEntry.run(groupId, Number(weekday), segmentId, courseId, iso(now))
+          insertEntry.run(groupId, weekParity, Number(weekday), segmentId, courseId, iso(now))
         })
       }
     }
@@ -884,6 +888,22 @@ export function seedDatabase(options: { reset: boolean }): {
     insertPlan('grp_demo_class_1', weekPlan)
     insertPlan('grp_demo_class_2', classTwoPlan)
     insertPlan('grp_demo_class_3', classThreePlan)
+
+    /* ------------------ 单双周轮换（演示）：1 班排双周 ------------------
+     * 学校每周轮换课表：1 班额外排一份双周课表（同日同节的课整体往后挪一位），
+     * 2、3 班只有单周一套——「双周一格都没排」时服务端会回退到单周，
+     * 所以这两个班升上去以后表现完全不变，正好演示回退规则。 */
+    const rotatePlan = (plan: Record<number, string[]>): Record<number, string[]> => {
+      const rotated: Record<number, string[]> = {}
+      for (const [weekday, dayCourses] of Object.entries(plan)) {
+        // 每门课挪到下一位，最后一门回到第一位：一门课换一天上，肉眼可辨
+        rotated[Number(weekday)] = dayCourses.length > 1
+          ? [...dayCourses.slice(1), dayCourses[0]!]
+          : dayCourses
+      }
+      return rotated
+    }
+    insertPlan('grp_demo_class_1', rotatePlan(weekPlan), 'even')
 
     /* ----------------------------- 设备 ----------------------------- */
     const deviceCount = 320

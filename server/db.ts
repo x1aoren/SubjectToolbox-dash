@@ -251,15 +251,18 @@ CREATE TABLE IF NOT EXISTS schedule_courses (
   updated_at TEXT NOT NULL
 );
 
-/* 分班课表：group_id 指向 device_groups，每个班 / 分组一份，没有「全局默认课表」 */
+/* 分班课表：group_id 指向 device_groups，每个班 / 分组一份，没有「全局默认课表」。
+ * week_parity 是单 / 双周两套轮换课表：odd = 单周、even = 双周。
+ * 双周一张都没排时服务端回退到单周，所以老库迁移只需把存量课程格落到 odd。 */
 CREATE TABLE IF NOT EXISTS schedule_course_entries (
   group_id TEXT NOT NULL DEFAULT '',
+  week_parity TEXT NOT NULL DEFAULT 'odd',
   /* ISO 星期 1–7 */
   weekday INTEGER NOT NULL,
   segment_id TEXT NOT NULL,
   course_id TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (group_id, weekday, segment_id)
+  PRIMARY KEY (group_id, week_parity, weekday, segment_id)
 );
 
 CREATE TABLE IF NOT EXISTS schedule_course_tool_rules (
@@ -437,6 +440,7 @@ CREATE INDEX IF NOT EXISTS idx_schedule_rules_scope ON schedule_tool_rules(scope
 CREATE INDEX IF NOT EXISTS idx_schedule_rules_segment ON schedule_tool_rules(segment_id);
 CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id);
 CREATE INDEX IF NOT EXISTS idx_schedule_entries_group ON schedule_course_entries(group_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_entries_parity ON schedule_course_entries(group_id, week_parity);
 CREATE INDEX IF NOT EXISTS idx_course_rules_course ON schedule_course_tool_rules(course_id);
 CREATE INDEX IF NOT EXISTS idx_device_tools_tool ON device_tools(tool_id);
 CREATE INDEX IF NOT EXISTS idx_attachments_target ON attachments(target_type, target_id);
