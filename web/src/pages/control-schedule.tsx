@@ -29,6 +29,7 @@ import type {
   ScheduleSegmentKind,
   ScheduleToolRow,
   ToolKind,
+  WeekParity,
 } from '../lib/types'
 import { ToolBadge } from '../lib/tool-icons'
 import {
@@ -50,6 +51,8 @@ import {
 type Scope = 'global' | 'group'
 
 const WEEKDAY_SHORT = ['一', '二', '三', '四', '五', '六', '日']
+/** 单 / 双周标签：全校共用同一套周次计数 */
+const PARITY_LABELS: Record<WeekParity, string> = { odd: '单周', even: '双周' }
 const WINDOW_START = 6 * 60
 const WINDOW_END = 22 * 60
 const KIND_META: Record<ScheduleSegmentKind, { label: string; tone: Tone; hint: string }> = {
@@ -151,6 +154,9 @@ export function ControlSchedulePage(): React.JSX.Element {
   const [courseId, setCourseId] = useState('')
   const [entryBusy, setEntryBusy] = useState<string | null>(null)
   const [courseGroupId, setCourseGroupId] = useState('')
+  // 正在编辑哪一套课表（单周 / 双周）；控制台默认打开「本周那一套」
+  const [editingParity, setEditingParity] = useState<WeekParity | null>(null)
+  const [copyBusy, setCopyBusy] = useState(false)
   const [courseManagerOpen, setCourseManagerOpen] = useState(false)
   const [newCourseName, setNewCourseName] = useState('')
   const [courseBusy, setCourseBusy] = useState(false)
@@ -285,14 +291,31 @@ export function ControlSchedulePage(): React.JSX.Element {
   const courses = schedule.data?.courses ?? []
   const classSegments = segments.filter((segment) => segment.kind === 'class')
 
-  /* ---- 分班课表：没有全局课表，只有「当前选中的班级」 ---- */
+  /* ---- 分班课表：没有全局课表，只有「当前选中的班级」，每个班有单 / 双周两套 ---- */
   const courseGroup = groups.find((group) => group.id === courseGroupId) ?? null
   const allEntries = schedule.data?.entries ?? []
-  const visibleEntries = courseGroupId
+  const weekParity = schedule.data?.week.parity ?? 'odd'
+  const weekLabel = schedule.data?.week.label ?? ''
+  // 默认打开「本周那一套」：双周一格都没排时服务端会回退到单周，这里跟服务端一致
+  const groupEntries = courseGroupId
     ? allEntries.filter((entry) => entry.groupId === courseGroupId)
     : []
+  const parityCounts: Record<WeekParity, number> = { odd: 0, even: 0 }
+  for (const entry of groupEntries) parityCounts[entry.weekParity] += 1
+  const weekCount = parityCounts[weekParity]
+  const fallbackParity: WeekParity = weekParity === 'odd' ? 'even' : 'odd'
+  const resolvedParity: WeekParity = weekCount > 0 ? weekParity : fallbackParity
+  const shownParity: WeekParity = editingParity ?? resolvedParity
+  const otherParity: WeekParity = shownParity === 'odd' ? 'even' : 'odd'
+  const parityEntries = groupEntries.filter((entry) => entry.weekParity === shownParity)
+  const visibleEntries = parityEntries
+  const otherParityEntries = groupEntries.filter((entry) => entry.weekParity !== shownParity)
   const entryMap = new Map(
-    visibleEntries.map((entry) => [`${entry.weekday}:${entry.segmentId}`, entry.courseId]),
+    parityEntries.map((entry) => [`${entry.weekday}:${entry.segmentId}`, entry.courseId]),
+  )
+  // 另一套里同一个格子排的课，用来在格子上做「另一周是 X」的小提示
+  const otherEntryMap = new Map(
+    otherParityEntries.map((entry) => [`${entry.weekday}:${entry.segmentId}`, entry.courseId]),
   )
   const groupFilledCount = new Map<string, number>()
   for (const entry of allEntries) {
@@ -580,20 +603,21 @@ export function ControlSchedulePage(): React.JSX.Element {
     segmentId: string,
     value: string,
   ): Promise<void> => {
-    const key = `${weekday}:${segmentId}`
+    const key = `${shownParity}:${weekday}:${segmentId}`
     setEntryBusy(key)
     try {
       await put('/api/schedule/entries', {
         groupId: courseGroupId,
+        weekParity: shownParity,
         weekday,
         segmentId,
         courseId: value || null,
       })
       const courseName = courseNameById.get(value)
-      const scopeLabel = `${courseGroup?.name ?? '本班'} `
+      const scopeLabel = `${courseGroup?.name ?? '本班'} ${PARITY_LABELS[shownParity]}`
       toast(
         value
-          ? `${scopeLabel}周${WEEKDAY_SHORT[weekday - 1] ?? ''}已填入「${courseName ?? '课程'}」`
+          ? `${scopeLabel} 周${WEEKDAY_SHORT[weekday - 1] ?? ''}已填入「${courseName ?? '课程'}」`
           : `${scopeLabel}已清空该课程格`,
         'success',
       )
@@ -609,11 +633,36 @@ export function ControlSchedulePage(): React.JSX.Element {
   const clearEntries = async (): Promise<void> => {
     setEntryBusy('__all__')
     try {
+      // 不带 weekParity = 单双周两套一起清
       await del(
         `/api/schedule/entries?confirm=1&groupId=${encodeURIComponent(courseGroupId)}`,
       )
-      toast(`已清空「${courseGroup?.name ?? '本班'}」课表`, 'success')
+      toast(`已清空「${courseGroup?.name ?? '本班'}」的单双周课表`, 'success')
       setClearEntriesOpen(false)
+      schedule.reload()
+      courseApi.reload()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setEntryBusy(null)
+    }
+  }
+
+  /** 把当前这一套复制到另一套：老师常见做法「单周排好 → 复制成双周 → 再改几格」 */
+  const copyParity = async (overwrite: boolean): Promise<void> => {
+    if (!courseGroupId || visibleEntries.length === 0) return
+    setEntryBusy('__copy__')
+    try {
+      const result = await post<{ written: number; removed: number }>(
+        '/api/schedule/entries/copy-week',
+        { groupId: courseGroupId, from: shownParity, to: otherParity, overwrite },
+      )
+      toast(
+        `已把${PARITY_LABELS[shownParity]}课表复制到${PARITY_LABELS[otherParity]}（${result.written} 格` +
+          `${overwrite ? `，覆盖前清掉 ${result.removed} 格` : '，只补空格'}）`,
+        'success',
+      )
+      setEditingParity(otherParity)
       schedule.reload()
       courseApi.reload()
     } catch (error) {
@@ -772,6 +821,7 @@ export function ControlSchedulePage(): React.JSX.Element {
               : '当前不在作息时段'}
           </Badge>
           <Badge tone="neutral">服务端 {data.now.weekdayLabel} {data.now.time}</Badge>
+          <Badge tone="brand">{data.week.label}</Badge>
           <Button
             variant="ghost"
             size="xs"
@@ -1007,14 +1057,14 @@ export function ControlSchedulePage(): React.JSX.Element {
               <BookOpen size={15} className="text-brand" /> 课程表
             </span>
           }
-          description="先选班级，再把课程填进课程段：同一个课程段在不同星期可以上不同课程，课间段不需要填课程。每个班 / 分组一份课表、保存即生效，没有全局课表，未分组的设备看不到课表。"
+          description="先选班级，再把课程填进课程段：同一个课程段在不同星期可以上不同课程，课间段不需要填课程。每个班 / 分组一份课表，且分单周、双周两套、每周自动轮换；某周一套都没排时会沿用另一套。保存即生效，没有全局课表，未分组的设备看不到课表。"
           action={
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10.5px] text-faint">
-                {courseGroup
-                  ? `${courseGroup.name} 已填 ${visibleEntries.length}`
-                  : `已填 ${visibleEntries.length}`}{' '}
-                / {totalCourseSlots}
+                {courseGroup ? `${courseGroup.name} ` : ''}
+                {PARITY_LABELS[shownParity]} 已填 {visibleEntries.length} / {totalCourseSlots}
+                <span className="mx-1 text-faint/70">·</span>
+                另一套 {otherParityEntries.length} 格
               </span>
               <Button
                 variant="outline"
@@ -1029,7 +1079,7 @@ export function ControlSchedulePage(): React.JSX.Element {
                 variant="ghost"
                 size="xs"
                 icon={<RotateCcw size={11} />}
-                disabled={!canManage || !courseGroupId || visibleEntries.length === 0}
+                disabled={!canManage || !courseGroupId || groupEntries.length === 0}
                 onClick={() => setClearEntriesOpen(true)}
               >
                 清空本班课表
@@ -1042,7 +1092,11 @@ export function ControlSchedulePage(): React.JSX.Element {
           <span className="text-[11.5px] text-muted">选择班级</span>
           <Select
             value={courseGroupId}
-            onChange={(event) => setCourseGroupId(event.target.value)}
+            onChange={(event) => {
+              setCourseGroupId(event.target.value)
+              // 换班级后回到「本周那一套」
+              setEditingParity(null)
+            }}
             className="h-8 w-[230px] text-[12px]"
           >
             {groups.length === 0 ? <option value="">还没有分组</option> : null}
@@ -1057,9 +1111,56 @@ export function ControlSchedulePage(): React.JSX.Element {
               先去创建班级分组
             </Link>
           ) : (
-            <span className="text-[11px] text-faint">
-              每个班 / 分组一份课表，互不影响；没分组的设备看不到课表
-            </span>
+            <>
+              <span className="mx-1 h-4 w-px bg-line" />
+              <span className="text-[11.5px] text-muted">正在排</span>
+              <Segmented<WeekParity>
+                value={shownParity}
+                onChange={(value) => setEditingParity(value)}
+                options={[
+                  { value: 'odd', label: `单周 ${parityCounts.odd}` },
+                  { value: 'even', label: `双周 ${parityCounts.even}` },
+                ]}
+              />
+              <Badge tone={shownParity === weekParity ? 'brand' : 'neutral'}>
+                {shownParity === weekParity ? `本周是${PARITY_LABELS[weekParity]}` : '不是本周这套'}
+              </Badge>
+              {shownParity !== resolvedParity ? (
+                <span className="text-[11px] text-amber-600">
+                  这一套还没排，本周实际在沿用{PARITY_LABELS[resolvedParity]}
+                </span>
+              ) : null}
+              <span className="text-[11px] text-faint">
+                {weekLabel}（{schedule.data?.week.monday ?? ''} 起）
+              </span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon={<CornerDownRight size={11} />}
+                  disabled={!canManage || !courseGroupId || visibleEntries.length === 0}
+                  onClick={() => void copyParity(false)}
+                >
+                  复制到{PARITY_LABELS[otherParity]}（只补空格）
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={!canManage || !courseGroupId || visibleEntries.length === 0}
+                  onClick={() => void copyParity(true)}
+                >
+                  覆盖{PARITY_LABELS[otherParity]}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  icon={<CalendarClock size={11} />}
+                  onClick={() => navigate('/settings?tab=calendar')}
+                >
+                  学期与周次设置
+                </Button>
+              </div>
+            </>
           )}
         </div>
 
@@ -1114,7 +1215,12 @@ export function ControlSchedulePage(): React.JSX.Element {
                         const key = `${day}:${segment.id}`
                         const applicable = segment.days.includes(day)
                         const value = entryMap.get(key) ?? ''
+                        const otherCourseId = otherEntryMap.get(key)
+                        const otherCourseName = otherCourseId
+                          ? courseNameById.get(otherCourseId) ?? otherCourseId
+                          : ''
                         const isNow = day === activeDay && current?.segmentId === segment.id
+                        const cellBusyKey = `${shownParity}:${day}:${segment.id}`
                         return (
                           <td
                             key={day}
@@ -1125,30 +1231,41 @@ export function ControlSchedulePage(): React.JSX.Element {
                             )}
                           >
                             {applicable ? (
-                              <Select
-                                value={value}
-                                disabled={
-                                  !canManage || entryBusy === key || !courseGroupId
-                                }
-                                onChange={(event) =>
-                                  void setEntry(day, segment.id, event.target.value)
-                                }
-                                className={cn(
-                                  'h-8 w-full min-w-[84px] text-[11px]',
-                                  value && 'font-medium text-ink',
-                                  isNow && 'border-brand/40 bg-surface',
-                                )}
-                                aria-label={`${courseGroup?.name ?? ''} 周${
-                                  WEEKDAY_SHORT[day - 1]
-                                } ${segment.name} 的课程`}
-                              >
-                                <option value="">—</option>
-                                {courses.map((course) => (
-                                  <option key={course.id} value={course.id}>
-                                    {course.name}
-                                  </option>
-                                ))}
-                              </Select>
+                              <>
+                                <Select
+                                  value={value}
+                                  disabled={
+                                    !canManage || entryBusy === cellBusyKey || !courseGroupId
+                                  }
+                                  onChange={(event) =>
+                                    void setEntry(day, segment.id, event.target.value)
+                                  }
+                                  className={cn(
+                                    'h-8 w-full min-w-[84px] text-[11px]',
+                                    value && 'font-medium text-ink',
+                                    isNow && 'border-brand/40 bg-surface',
+                                  )}
+                                  aria-label={`${courseGroup?.name ?? ''} ${
+                                    PARITY_LABELS[shownParity]
+                                  }周${WEEKDAY_SHORT[day - 1]} ${segment.name} 的课程`}
+                                >
+                                  <option value="">—</option>
+                                  {courses.map((course) => (
+                                    <option key={course.id} value={course.id}>
+                                      {course.name}
+                                    </option>
+                                  ))}
+                                </Select>
+                                {/* 另一周同一格上的是什么课：轮换时最容易被问到的一句 */}
+                                {otherCourseName ? (
+                                  <div
+                                    className="mt-0.5 truncate text-[9.5px] text-faint"
+                                    title={`${PARITY_LABELS[otherParity]}这一格：${otherCourseName}`}
+                                  >
+                                    {PARITY_LABELS[otherParity][0]}·{otherCourseName}
+                                  </div>
+                                ) : null}
+                              </>
                             ) : (
                               <span className="text-[11px] text-faint">—</span>
                             )}
@@ -1163,11 +1280,17 @@ export function ControlSchedulePage(): React.JSX.Element {
             <div className="border-t border-line px-5 py-2.5 text-[10.5px] leading-5 text-faint">
               {courseGroup ? `「${courseGroup.name}」当前课程` : '当前课程'}
               {data.activeCourse ? (
-                <span className="mx-1 font-medium text-ink">{data.activeCourse.courseName}</span>
+                <>
+                  <span className="mx-1 font-medium text-ink">{data.activeCourse.courseName}</span>
+                  <Badge tone="neutral">
+                    {PARITY_LABELS[data.activeCourse.weekParity ?? weekParity]}
+                  </Badge>
+                </>
               ) : (
                 <span className="mx-1">未填写 / 当前是课间</span>
               )}
-              · 课程级工具开关在下方「课程工具开关」里设置；课间段不会套用课程规则。
+              · 本周是{weekLabel}，全校按同一套周次轮换；另一套一格都没排时会沿用这一套。
+              课程级工具开关在下方「课程工具开关」里设置；课间段不会套用课程规则。
             </div>
           </>
         )}
@@ -2142,7 +2265,7 @@ export function ControlSchedulePage(): React.JSX.Element {
         open={clearEntriesOpen}
         onClose={() => setClearEntriesOpen(false)}
         title={`清空「${courseGroup?.name ?? '本班'}」课表`}
-        description="只清空星期×课程段里的课程，不删除课程，也不清空课程工具开关。"
+        description="单周、双周两套一起清空；只清空星期×课程段里的课程，不删除课程，也不清空课程工具开关。"
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setClearEntriesOpen(false)}>
@@ -2161,8 +2284,8 @@ export function ControlSchedulePage(): React.JSX.Element {
         }
       >
         <div className="rounded-xl border border-line bg-surface-2 p-3.5 text-[12px] leading-5 text-muted">
-          将清空「{courseGroup?.name ?? '本班'}」课表里已经填写的 {visibleEntries.length}{' '}
-          个课程格；其他班级的课表不受影响。
+          将清空「{courseGroup?.name ?? '本班'}」课表里已经填写的 {groupEntries.length}{' '}
+          个课程格（单周 {parityCounts.odd} 格、双周 {parityCounts.even} 格）；其他班级的课表不受影响。
         </div>
       </Modal>
 

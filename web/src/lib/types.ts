@@ -1106,16 +1106,54 @@ export interface ScheduleCurrent {
   reason: string
 }
 
+/** 单 / 双周：学校每周轮换课表，全校共用同一套周次计数 */
+export type WeekParity = 'odd' | 'even'
+
+/** 本周属于单周还是双周（服务端按 Asia/Shanghai 推算） */
+export interface ScheduleSemester {
+  /** 本学期开始日期 YYYY-MM-DD（管理员填的那一天，可能不是周一） */
+  startDate: string
+  /** 第 1 周的周一 = 开学那天所在周的周一 */
+  week1Monday: string
+  /** 第 1 周是单周还是双周 */
+  week1Parity: WeekParity
+}
+
+export interface ScheduleWeek {
+  /** 本周是单周还是双周 */
+  parity: WeekParity
+  /** 「单周 · 第 12 周」；开学前为「尚未开学 · 按单周课表」 */
+  label: string
+  /** 相对锚点的第几周（锚点周 = 第 1 周） */
+  number: number
+  /** 本周周一 YYYY-MM-DD */
+  monday: string
+  /** 本学期开始日期（没设过时等于锚点周一） */
+  semesterStart?: string
+  /** 锚点周周一与奇偶：改它会让全校周次整体调换 */
+  anchorMonday: string
+  anchorParity: WeekParity
+  rotation: { anchorMonday: string; anchorParity: WeekParity }
+  parityLabels: Record<WeekParity, string>
+}
+
 export interface ScheduleResponse {
   segments: ScheduleSegment[]
   courses: ScheduleCourse[]
-  /** 全部课程格（按班级 / 分组）；课表没有「全局」这一层 */
+  /** 全部课程格（按班级 / 分组 + 单双周）；课表没有「全局」这一层 */
   entries: ScheduleCourseEntry[]
+  /** 本周（含回退结果）实际生效的课程格，与客户端看到的一致 */
+  weekEntries: ScheduleCourseEntry[]
+  /** 另一套（不是本周那套）的课程格，控制台用来对照 */
+  otherWeekEntries: ScheduleCourseEntry[]
+  week: ScheduleWeek
   courseScope: {
     groupId: string
     groupName: string
     /** custom = 该班有课表；none = 未选班级 / 设备未分组 */
     mode: 'custom' | 'none'
+    /** 本班单周 / 双周各填了多少格 */
+    counts: Record<WeekParity, number>
   }
   current: ScheduleCurrent | null
   activeCourse: ScheduleActiveCourse | null
@@ -1142,6 +1180,8 @@ export interface ScheduleCourse {
 export interface ScheduleCourseEntry {
   /** 班级 / 分组 id（每个班一份课表） */
   groupId: string
+  /** 这套格子属于单周还是双周 */
+  weekParity: WeekParity
   weekday: number
   segmentId: string
   courseId: string
@@ -1155,6 +1195,8 @@ export interface ScheduleActiveCourse {
   weekday: number
   segmentId: string
   segmentName: string
+  /** 这节课来自单周还是双周课表 */
+  weekParity?: WeekParity
 }
 
 export interface CourseToolState {

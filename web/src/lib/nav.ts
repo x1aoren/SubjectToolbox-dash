@@ -263,7 +263,7 @@ export const PAGE_META: Record<string, { group: string; title: string; descripti
   '/team': { group: '团队与权限', title: '成员', description: '控制台账号与角色管理' },
   '/team/roles': { group: '团队与权限', title: '角色权限', description: '内置与自定义角色的能力矩阵' },
   '/team/audit': { group: '团队与权限', title: '审计日志', description: '谁在什么时候做了什么' },
-  '/settings': { group: '系统', title: '设置', description: '工作区信息、采集策略、密钥与数据' },
+  '/settings': { group: '系统', title: '设置', description: '工作区信息、采集策略、校历、密钥与数据' },
   '/data': { group: '系统', title: '数据管理', description: '选择性清除遥测、反馈与设备数据' },
   '/integration': { group: '系统', title: '接入文档', description: 'SubjectToolbox 客户端如何接入遥测与配置服务' },
 }

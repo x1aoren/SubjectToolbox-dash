@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  CalendarDays,
   Check,
   Copy,
   Database,
@@ -17,7 +18,7 @@ import {
   TriangleExclamationPoint,
   UserRound,
 } from 'lucide-react'
-import { patch, post } from '../lib/api'
+import { patch, post, put } from '../lib/api'
 import { errorMessage, useAuth, useTheme, useToast } from '../lib/app-context'
 import { useApi } from '../lib/useApi'
 import {
@@ -27,7 +28,14 @@ import {
   formatUptime,
   relativeTime,
 } from '../lib/format'
-import type { ApiKeyItem, SystemInfo, SystemSettings } from '../lib/types'
+import type {
+  ApiKeyItem,
+  ScheduleSemester,
+  ScheduleWeek,
+  SystemInfo,
+  SystemSettings,
+  WeekParity,
+} from '../lib/types'
 import {
   Avatar,
   Badge,
@@ -38,6 +46,7 @@ import {
   Input,
   Modal,
   Select,
+  Segmented,
   Skeleton,
   Switch,
   Tabs,
@@ -56,6 +65,7 @@ export function SettingsPage(): React.JSX.Element {
       { key: 'profile', label: '个人资料' },
       { key: 'security', label: '安全' },
       ...(can('settings.manage') ? [{ key: 'system', label: '系统设置' }] : []),
+      ...(can('config.view') ? [{ key: 'calendar', label: '校历' }] : []),
       ...(can('keys.manage') ? [{ key: 'keys', label: '接入密钥' }] : []),
       // 生产环境不提供演示数据入口，整个 DemoSection 不可达
       ...(isOwner && !isProduction ? [{ key: 'demo', label: '演示数据' }] : []),
@@ -71,8 +81,8 @@ export function SettingsPage(): React.JSX.Element {
         <h1 className="text-[23px] font-semibold leading-tight tracking-[-0.02em] text-ink">设置</h1>
         <p className="mt-1 text-[12.5px] text-muted">
           {isProduction
-            ? '控制台账号、采集策略与接入密钥'
-            : '控制台账号、采集策略、接入密钥与演示数据'}
+            ? '控制台账号、采集策略、校历与接入密钥'
+            : '控制台账号、采集策略、校历、接入密钥与演示数据'}
         </p>
       </div>
 
@@ -86,6 +96,7 @@ export function SettingsPage(): React.JSX.Element {
       {tab === 'profile' ? <ProfileSection /> : null}
       {tab === 'security' ? <SecuritySection /> : null}
       {tab === 'system' ? <SystemSection /> : null}
+      {tab === 'calendar' ? <CalendarSection /> : null}
       {tab === 'keys' ? <KeysSection /> : null}
       {!isProduction && tab === 'demo' ? <DemoSection /> : null}
     </div>
@@ -328,6 +339,188 @@ function SecuritySection(): React.JSX.Element {
               </p>
             </div>
           </div>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+const PARITY_LABELS: Record<WeekParity, string> = { odd: '单周', even: '双周' }
+
+/** `2026-09-01` → `周三`，只用于把日期念成人话 */
+function weekdayOf(dateKey: string): string {
+  const ms = Date.parse(`${dateKey}T00:00:00`)
+  if (!Number.isFinite(ms)) return ''
+  return '周' + '日一二三四五六'[new Date(ms).getDay()]
+}
+
+interface SemesterResponse {
+  semester: ScheduleSemester
+  week: ScheduleWeek
+}
+
+/**
+ * 校历：本学期开始日期决定「第几周」，本周的单双周决定两套课表哪一套生效。
+ * 全校共用一套，改了立刻影响所有班级的客户端。
+ */
+function CalendarSection(): React.JSX.Element {
+  const { can } = useAuth()
+  const { toast } = useToast()
+  const canManage = can('schedule.manage')
+  const { data, loading, reload } = useApi<SemesterResponse>('/api/schedule/semester')
+  const [startDate, setStartDate] = useState('')
+  const [savingDate, setSavingDate] = useState(false)
+  const [savingParity, setSavingParity] = useState(false)
+
+  useEffect(() => {
+    if (data) setStartDate(data.semester.startDate)
+  }, [data])
+
+  if (!data && loading) {
+    return (
+      <div className="grid gap-3 xl:grid-cols-12">
+        <Skeleton className="h-64 xl:col-span-7" />
+        <Skeleton className="h-64 xl:col-span-5" />
+      </div>
+    )
+  }
+
+  const { semester, week } = data ?? { semester: null, week: null }
+  const dateDirty = semester !== null && startDate !== semester.startDate
+
+  const saveDate = async (): Promise<void> => {
+    setSavingDate(true)
+    try {
+      await put('/api/schedule/semester', { startDate })
+      toast(`本学期开始日期已设为 ${startDate}`, 'success')
+      reload()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setSavingDate(false)
+    }
+  }
+
+  // 「本周是单周 / 双周」点一下就保存：系统据此反推出第 1 周的单双周，其余周全部跟着对齐
+  const setThisWeekParity = async (parity: WeekParity): Promise<void> => {
+    if (!week || parity === week.parity) return
+    setSavingParity(true)
+    try {
+      await put('/api/schedule/semester', { thisWeekParity: parity })
+      toast(`已把本周设为${PARITY_LABELS[parity]}，其余周自动对齐`, 'success')
+      reload()
+    } catch (error) {
+      toast(errorMessage(error), 'error')
+    } finally {
+      setSavingParity(false)
+    }
+  }
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-12">
+      <div className="space-y-3 xl:col-span-7">
+        <Card>
+          <CardHeader
+            title="本学期开始日期"
+            description="开学那一天所在的周算第 1 周，之后每周加一；填周几都可以"
+          />
+          <div className="grid gap-3.5 p-5 pt-3">
+            <Field
+              label="开学日期"
+              hint={
+                semester
+                  ? `第 1 周：${semester.week1Monday}（周一）起的那一周`
+                  : undefined
+              }
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  type="date"
+                  value={startDate}
+                  disabled={!canManage}
+                  onChange={(event) => setStartDate(event.target.value)}
+                />
+                <Button
+                  size="sm"
+                  variant={dateDirty ? 'primary' : 'outline'}
+                  loading={savingDate}
+                  disabled={!canManage || !dateDirty || !startDate}
+                  onClick={() => void saveDate()}
+                >
+                  保存
+                </Button>
+              </div>
+            </Field>
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="单双周"
+            description="每周轮换课表时，用它指定本周该用哪一套；全校所有班级一起变"
+          />
+          <div className="divide-y divide-line">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 px-5 py-3.5">
+              <div className="min-w-[196px]">
+                <div className="text-[12px] text-muted">本周（{week?.monday ?? '—'} 起）</div>
+                <div className="mt-0.5 text-[14px] font-medium text-ink">
+                  {week?.label ?? '—'}
+                </div>
+              </div>
+              <Segmented<WeekParity>
+                value={week?.parity ?? 'odd'}
+                onChange={(value) => void setThisWeekParity(value)}
+                options={[
+                  { value: 'odd', label: '本周是单周' },
+                  { value: 'even', label: '本周是双周' },
+                ]}
+              />
+              {savingParity ? <span className="text-[12px] text-muted">保存中…</span> : null}
+            </div>
+          </div>
+          {canManage ? (
+            <div className="mx-5 mb-5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11.5px] leading-5 text-amber-800">
+              切换后本周按另一套课表显示，下周再换回来，依此类推；单周、双周两套里排好的课程一条都不会动。
+            </div>
+          ) : null}
+        </Card>
+      </div>
+
+      <div className="space-y-3 xl:col-span-5">
+        <Card>
+          <CardHeader title="当前校历" action={<CalendarDays size={15} className="text-faint" />} />
+          <div className="space-y-2 px-5 pb-4 pt-2 text-[12px]">
+            <Row label="本学期开始日期" value={semester ? `${semester.startDate}（${weekdayOf(semester.startDate)}）` : '—'} />
+            <Row label="第 1 周是" value={semester ? PARITY_LABELS[semester.week1Parity] : '—'} />
+            <Row
+              label="开学至今"
+              value={
+                week && semester
+                  ? week.number >= 1
+                    ? `第 ${week.number} 周`
+                    : `还没开学（${semester.startDate} 起）`
+                  : '—'
+              }
+            />
+            <Row label="本周" value={week ? `${week.monday} 起这一周` : '—'} />
+            <Row label="本周课表" value={week ? week.label : '—'} />
+          </div>
+        </Card>
+
+        <Card>
+          <CardHeader title="怎么算的" />
+          <ol className="list-decimal space-y-2 p-5 pt-3 text-[12.5px] leading-5 text-muted marker:font-medium marker:text-faint">
+            <li>
+              开学那天所在的周（周一到周日）是第 <span className="text-ink">第 1 周</span>
+              ，往后每过一周加一。
+            </li>
+            <li>
+              每一周是单周还是双周，由上面的「本周是单周 / 双周」决定，其余周与它隔周交替。
+            </li>
+            <li>
+              每个班级都按同一套周次计数；某一套没排课时，那一周自动沿用另一套课表。
+            </li>
+          </ol>
         </Card>
       </div>
     </div>
