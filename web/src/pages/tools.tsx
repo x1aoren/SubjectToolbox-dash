@@ -85,7 +85,7 @@ export function ToolsPage(): React.JSX.Element {
         <div>
           <h1 className="text-[23px] font-semibold leading-tight tracking-[-0.02em] text-ink">工具使用</h1>
           <p className="mt-1 text-[12.5px] text-muted">
-            7 个学科 · 11 个离线工具 · 近 {range} 天共 {formatNumber(totalOpens)} 次打开
+            8 个学科 · 14 个主工具 · 近 {range} 天共 {formatNumber(totalOpens)} 次打开
           </p>
         </div>
         <div className="flex items-center gap-2">

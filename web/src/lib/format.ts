@@ -176,6 +176,7 @@ export const SUBJECT_COLORS: Record<string, string> = {
   chemistry: '#6B4A8F',
   biology: '#2E7D32',
   geography: '#9A6B1F',
+  history: '#8A5A2B',
   other: '#546E7A',
 }
 
@@ -186,6 +187,7 @@ export const SUBJECT_NAMES: Record<string, string> = {
   chemistry: '化学',
   biology: '生物',
   geography: '地理',
+  history: '历史',
   other: '通用',
 }
 

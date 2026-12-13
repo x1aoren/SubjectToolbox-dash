@@ -171,12 +171,22 @@ export function activeContentVersion(): number {
 }
 
 /**
- * 内置示意图的固定管控 id：只有这两张在 APK 里单独注册过。
+ * 内置示意图的固定管控 id：这十二张在 APK 里都单独注册过。
  * 云端用相同 id 覆盖它们时要沿用固定 id，避免多出一个管不到卡片的开关。
  */
 const BUILT_IN_MANAGED_DIAGRAM_IDS: Record<string, string> = {
   'cell-division': 'biology.diagram.cell-division',
   'earth-motion': 'geography.diagram.earth-rotation',
+  'cell-3d': 'biology.diagram.cell-3d',
+  atp: 'biology.diagram.atp',
+  dna: 'biology.diagram.dna',
+  contour: 'geography.diagram.contour',
+  river: 'geography.diagram.river',
+  atmos: 'geography.diagram.atmos',
+  stem: 'biology.diagram.stem',
+  stomach: 'biology.diagram.stomach',
+  drift: 'geography.diagram.drift',
+  ocean: 'geography.diagram.ocean',
 }
 
 /** 云端示意图自动生成的开关 id 前缀，客户端 mergeDiagrams 用同一套规则。 */

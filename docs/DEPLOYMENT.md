@@ -424,7 +424,7 @@ stb.releaseApiBase=https://stb.mcobs.cn
 # 公开探活（不需要密钥）：{"ok":true,"time":"…","revision":1}
 curl -s https://stb.mcobs.cn/v1/health
 
-# 带密钥拉配置：tools 应有 20 项（11 个主工具 + 8 张交互示意图 + 意见反馈）
+# 带密钥拉配置：tools 应有 27 项（14 个主工具 + 12 张交互示意图 + 意见反馈）
 curl -s 'https://stb.mcobs.cn/v1/config?version=1.1.0&channel=stable&sn=SN-TEST01' \
   -H "X-STB-Key: stb_live_…"
 

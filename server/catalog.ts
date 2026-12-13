@@ -13,6 +13,7 @@ export type SubjectId =
   | 'chemistry'
   | 'biology'
   | 'geography'
+  | 'history'
   | 'other'
 
 export interface Subject {
@@ -31,7 +32,8 @@ export const SUBJECTS: Subject[] = [
   { id: 'chemistry', name: '化学', short: '化', accent: '#6B4A8F', order: 3 },
   { id: 'biology', name: '生物', short: '生', accent: '#2E7D32', order: 4 },
   { id: 'geography', name: '地理', short: '地', accent: '#9A6B1F', order: 5 },
-  { id: 'other', name: '通用', short: '通', accent: '#546E7A', order: 6 },
+  { id: 'history', name: '历史', short: '史', accent: '#8A5A2B', order: 6 },
+  { id: 'other', name: '通用', short: '通', accent: '#546E7A', order: 7 },
 ]
 
 export const SUBJECT_BY_ID = new Map(SUBJECTS.map((s) => [s.id, s]))
@@ -162,7 +164,7 @@ export const TOOLS: Tool[] = [
     id: 'biology.diagram',
     subjectId: 'biology',
     title: '交互示意图',
-    summary: '细胞分裂等交互动画',
+    summary: '细胞分裂、细胞三维、分化、胃等 6 张交互图',
     glyph: '图',
     icon: 'microscope',
     weight: 4,
@@ -171,10 +173,19 @@ export const TOOLS: Tool[] = [
     id: 'geography.diagram',
     subjectId: 'geography',
     title: '交互示意图',
-    summary: '地球自转 · 昼夜交替与线速度',
+    summary: '地球运动、大气、洋流等 6 张交互图',
     glyph: '图',
     icon: 'orbit',
     weight: 4,
+  },
+  {
+    id: 'history.jiangshan',
+    subjectId: 'history',
+    title: '江山时序',
+    summary: '中国历史交互地图 · 战国至今 · 离线',
+    glyph: '史',
+    icon: 'scroll-text',
+    weight: 9,
   },
   {
     id: 'other.textbook',
@@ -227,7 +238,7 @@ export const TOOLS: Tool[] = [
     parentId: 'geography.diagram',
   },
   /*
-   * 1.2.1 起补上的六张离线交互图。
+   * 1.2.1 起补上的六张离线交互图，以及 1.4.0 新增的四张。
    *
    * 1.2.0 只在客户端列表里加了卡片、没登记成 ToolSpec，握手清单里就没有它们，
    * 后台也就既看不到、也管不了。id 必须与客户端 `core/model/ManagedToolIds` 逐字一致，
@@ -294,6 +305,50 @@ export const TOOLS: Tool[] = [
     title: '大气环流与季风',
     summary: '三圈环流 · 气压带风带季节移动与季风',
     glyph: '环',
+    icon: 'orbit',
+    weight: 0,
+    kind: 'diagram',
+    parentId: 'geography.diagram',
+  },
+  {
+    id: 'biology.diagram.stem',
+    subjectId: 'biology',
+    title: '细胞的分化',
+    summary: '分子杂交 · 组织培养 · 核移植 · 干细胞与 iPS',
+    glyph: '分',
+    icon: 'microscope',
+    weight: 0,
+    kind: 'diagram',
+    parentId: 'biology.diagram',
+  },
+  {
+    id: 'biology.diagram.stomach',
+    subjectId: 'biology',
+    title: '胃的结构与功能',
+    summary: '胃壁分层 · 胃腺与胃液 · 蠕动排空',
+    glyph: '胃',
+    icon: 'microscope',
+    weight: 0,
+    kind: 'diagram',
+    parentId: 'biology.diagram',
+  },
+  {
+    id: 'geography.diagram.drift',
+    subjectId: 'geography',
+    title: '海陆的变迁',
+    summary: '大陆漂移 · 板块构造 · 化石与古地磁证据',
+    glyph: '陆',
+    icon: 'orbit',
+    weight: 0,
+    kind: 'diagram',
+    parentId: 'geography.diagram',
+  },
+  {
+    id: 'geography.diagram.ocean',
+    subjectId: 'geography',
+    title: '洋流',
+    summary: '教材主洋流 · 寒暖流与季风洋流 · 3D / 2D',
+    glyph: '洋',
     icon: 'orbit',
     weight: 0,
     kind: 'diagram',
