@@ -81,7 +81,7 @@ export interface ContentVersionDetail extends ContentVersionSummary {
  * 后台发的新版本号比设备本地还低，设备会回「已是最新」——内容明明发了、设备却没变。
  * 每次发 APK 都要同步改这里。
  */
-export const BASELINE_VERSION = 19
+export const BASELINE_VERSION = 17
 
 /**
  * 下一个内容版本号。
@@ -814,7 +814,7 @@ export function ensureContentBaseline(): void {
       )
       .run(
         BASELINE_VERSION,
-        `随安装包内置的内容基线（v1.2.1 清单 ${BASELINE_VERSION}）`,
+        `随安装包内置的内容基线（清单 ${BASELINE_VERSION}）`,
         3,
         '[]',
         null,
