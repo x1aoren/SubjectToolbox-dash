@@ -907,6 +907,169 @@ export interface ContentVersionsResponse {
 }
 
 /* ------------------------------------------------------------------ */
+/* 古诗词按条编辑（云端数据集草稿）                                      */
+/* ------------------------------------------------------------------ */
+
+export interface PoemNote {
+  term: string
+  explain: string
+}
+
+/**
+ * 篇目的已知字段；服务端会把未知字段原样透传，所以这里留了索引签名，
+ * 编辑器改字段时用 `{ ...poem, lines: next }` 这样的写法就不会把新字段丢掉。
+ */
+export interface Poem {
+  [key: string]: unknown
+  id: string
+  title: string
+  author: string
+  dynasty: string
+  /** 诗前小序 / 词序；排在正文之前，背诵模式不遮。 */
+  preface: string[]
+  lines: string[]
+  /** 每个分段的起始行号；首段不必写。 */
+  breaks: number[]
+  notes: PoemNote[]
+  appreciation: string
+}
+
+export interface PoemBook {
+  [key: string]: unknown
+  id: string
+  title: string
+  poems: Poem[]
+}
+
+export interface PoetryIssue {
+  bookId: string
+  bookTitle: string
+  poemId: string
+  poemTitle: string
+  field: string
+  message: string
+}
+
+export interface PoetryDiffEntry {
+  id: string
+  title: string
+  bookId: string
+  bookTitle: string
+  fields: string[]
+}
+
+export interface PoetryDiff {
+  added: PoetryDiffEntry[]
+  removed: PoetryDiffEntry[]
+  changed: PoetryDiffEntry[]
+  booksAdded: string[]
+  booksRemoved: string[]
+  booksChanged: string[]
+  total: number
+}
+
+export interface PoetryDetailResponse {
+  ok: boolean
+  exists: boolean
+  key: string
+  path: string
+  title: string
+  books: PoemBook[]
+  counts: { books: number; poems: number; notes: number; lines: number }
+  issues: PoetryIssue[]
+  diff: PoetryDiff
+  importedAt: string
+  importedBy: string
+  savedAt: string
+  savedBy: string
+  dirty: boolean
+  publishedVersion: number
+  activeVersion: number
+  /** 仅发布接口返回 */
+  version?: number
+}
+
+/* ------------------------------------------------------------------ */
+/* 公式大全按条编辑（云端数据集草稿）                                    */
+/* ------------------------------------------------------------------ */
+
+export interface FormulaVar {
+  /** 符号；允许 LaTeX（客户端有 \\ 时用 KaTeX 渲染） */
+  n: string
+  d: string
+  u: string
+}
+
+export interface FormulaItem {
+  [key: string]: unknown
+  id: string
+  subject: string
+  grades: string[]
+  chapter: string
+  topics: string[]
+  name: string
+  latex: string
+  plain: string
+  vars: FormulaVar[]
+  cond: string
+  note: string
+}
+
+export interface FormulaIssue {
+  id: string
+  name: string
+  field: string
+  message: string
+}
+
+export interface FormulaDiffEntry {
+  id: string
+  name: string
+  subject: string
+  chapter: string
+  fields: string[]
+}
+
+export interface FormulaDiff {
+  added: FormulaDiffEntry[]
+  removed: FormulaDiffEntry[]
+  changed: FormulaDiffEntry[]
+  subjectsAdded: string[]
+  subjectsRemoved: string[]
+  chaptersAdded: string[]
+  chaptersRemoved: string[]
+  total: number
+}
+
+export interface FormulaDetailResponse {
+  ok: boolean
+  exists: boolean
+  key: string
+  path: string
+  title: string
+  formulas: FormulaItem[]
+  counts: {
+    total: number
+    subjects: Array<{ subject: string; count: number }>
+    chapters: Array<{ subject: string; chapter: string; count: number }>
+  }
+  issues: FormulaIssue[]
+  diff: FormulaDiff
+  importedAt: string
+  importedBy: string
+  savedAt: string
+  savedBy: string
+  dirty: boolean
+  publishedVersion: number
+  activeVersion: number
+  /** 允许的学科 / 年级，给下拉用 */
+  subjects: string[]
+  grades: string[]
+  /** 仅发布接口返回 */
+  version?: number
+}
+
+/* ------------------------------------------------------------------ */
 /* 作息表与分时段工具开关                                                */
 /* ------------------------------------------------------------------ */
 

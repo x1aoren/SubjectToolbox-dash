@@ -76,11 +76,19 @@ function SidebarNav({ onNavigate }: { onNavigate?: () => void }): React.JSX.Elem
                 {item.children && item.children.length > 0 ? (
                   <div className="mb-1 mt-0.5 pl-[26px]">
                     {item.children.map((child) => {
-                      const onThisPage = location.pathname === item.to
-                      // 没带 #hash 时（刚进页面）默认高亮第一项，避免「全部未选中」
+                      // 子项有两种：同页锚点（/path#hash）和真正的子页面（/path/child）
+                      const [childPath, childHashRaw] = child.to.split('#')
+                      const childHash = childHashRaw ?? ''
+                      const anchorChildren = item
+                        .children!.filter((entry) => entry.to.includes('#'))
+                      const firstAnchorHash = anchorChildren[0]?.to.split('#')[1] ?? ''
                       const hash = location.hash.replace('#', '')
-                      const active =
-                        onThisPage && (hash ? hash === child.hash : child.hash === item.children![0]!.hash)
+                      const onChildPath = location.pathname === childPath
+                      const active = onChildPath
+                        ? childHash
+                          ? hash === childHash || (!hash && childHash === firstAnchorHash)
+                          : true
+                        : false
                       return (
                         <NavLink
                           key={child.to}

@@ -18,6 +18,8 @@ import { ControlAnnouncementsPage } from './pages/control-announcements'
 import { ControlReleasePage } from './pages/control-release'
 import { ControlHistoryPage } from './pages/control-history'
 import { ContentPage } from './pages/content'
+import { ContentPoetryPage } from './pages/content-poetry'
+import { ContentFormulaPage } from './pages/content-formula'
 import { TeamPage } from './pages/team'
 import { RolesPage } from './pages/roles'
 import { AuditPage } from './pages/audit'
@@ -169,6 +171,22 @@ export function App(): React.JSX.Element {
                     element={
                       <RequirePermission permission="content.view">
                         <ContentPage />
+                      </RequirePermission>
+                    }
+                  />
+                  <Route
+                    path="content/poetry"
+                    element={
+                      <RequirePermission permission="content.view">
+                        <ContentPoetryPage />
+                      </RequirePermission>
+                    }
+                  />
+                  <Route
+                    path="content/formula"
+                    element={
+                      <RequirePermission permission="content.view">
+                        <ContentFormulaPage />
                       </RequirePermission>
                     }
                   />

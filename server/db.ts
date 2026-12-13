@@ -399,6 +399,22 @@ CREATE TABLE IF NOT EXISTS content_change_items (
   PRIMARY KEY (version_id, position)
 );
 
+/* ---- 内容数据集草稿（古诗词这类结构化 JSON 在云端按条编辑） ----
+ * 一个数据集一行：baseline 是「上次导入 / 上次发布」的快照，draft 是编辑中的版本。
+ * 两者都是完整 JSON（不是增量），dirty 由两者是否相同判断，回滚草稿就是把 draft 抄回 baseline。 */
+CREATE TABLE IF NOT EXISTS content_dataset_drafts (
+  dataset TEXT PRIMARY KEY,
+  path TEXT NOT NULL,
+  baseline_json TEXT NOT NULL DEFAULT '',
+  baseline_at TEXT NOT NULL DEFAULT '',
+  baseline_by TEXT NOT NULL DEFAULT '',
+  /* 基线对应的内容版本号；0 表示只导入过、还没从这条链路发布过 */
+  baseline_version INTEGER NOT NULL DEFAULT 0,
+  draft_json TEXT NOT NULL DEFAULT '',
+  draft_at TEXT NOT NULL DEFAULT '',
+  draft_by TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS audit_logs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   actor_id TEXT,

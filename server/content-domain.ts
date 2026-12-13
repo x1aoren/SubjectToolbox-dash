@@ -72,8 +72,16 @@ export interface ContentVersionDetail extends ContentVersionSummary {
   changes: ContentChangeItem[]
 }
 
-/** 内置内容基线：APK 里自带的那一份，版本号与 assets/content/manifest.json 一致。 */
-export const BASELINE_VERSION = 13
+/**
+ * 内置内容基线：APK 里自带的那一份，版本号必须与客户端仓库
+ * `app/src/main/assets/content/manifest.json` 的 `contentVersion` 一致。
+ *
+ * 这个数字不只是「起点」，它还是新版本的**下限**：客户端只在云端版本更高时才更新，
+ * 所以一旦 APK 的清单跑到前面（发版时 `gen_manifest.py --bump`），而这里没跟上，
+ * 后台发的新版本号比设备本地还低，设备会回「已是最新」——内容明明发了、设备却没变。
+ * 每次发 APK 都要同步改这里。
+ */
+export const BASELINE_VERSION = 19
 
 /**
  * 下一个内容版本号。

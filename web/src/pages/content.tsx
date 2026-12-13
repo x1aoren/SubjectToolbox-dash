@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
+  BookOpen,
   CloudUpload,
   FileCode2,
   Image as ImageIcon,
@@ -397,8 +399,20 @@ export function ContentPage(): React.JSX.Element {
       <Card className="mb-3 overflow-hidden">
         <CardHeader
           title="其他内容文件"
-          description="古诗词、语法、公式这类 JSON 只能整体替换，不支持在这里增删"
-          action={<FileCode2 size={15} className="text-faint" />}
+          description="古诗词、公式都改成按条目编辑；语法这类 JSON 仍只能整体替换"
+          action={
+            <div className="flex items-center gap-2">
+              <Link to="/content/poetry" className="btn btn-outline btn-xs">
+                <BookOpen size={12} />
+                古诗词
+              </Link>
+              <Link to="/content/formula" className="btn btn-outline btn-xs">
+                <Layers size={12} />
+                公式大全
+              </Link>
+              <FileCode2 size={15} className="text-faint" />
+            </div>
+          }
         />
         {files.length ? (
           <div className="max-h-[220px] overflow-y-auto">

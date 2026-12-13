@@ -24,11 +24,11 @@ import {
 } from 'lucide-react'
 
 export interface NavChild {
-  /** 带 #锚点 的完整路径，导航后由页面自己滚动到对应区块 */
+  /** 同页锚点（`/path#section`）或真正的子页面路径（`/path/child`） */
   to: string
   label: string
-  /** 页面内区块 id，用于高亮当前区块 */
-  hash: string
+  /** 页面内区块 id；子页面不需要 */
+  hash?: string
 }
 
 export interface NavItem {
@@ -145,6 +145,10 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CloudUpload,
         permission: 'content.view',
         description: '古诗词、公式与交互示意图的云端下发',
+        children: [
+          { to: '/content/poetry', label: '古诗词' },
+          { to: '/content/formula', label: '公式大全' },
+        ],
       },
       {
         to: '/control/release',
@@ -244,6 +248,16 @@ export const PAGE_META: Record<string, { group: string; title: string; descripti
   '/control/announcements': { group: '云端控制', title: '公告', description: '首页横幅与维护通知的排期' },
   '/control/release': { group: '云端控制', title: '版本策略', description: '版本策略、强制更新与更新说明' },
   '/content': { group: '云端控制', title: '内容更新', description: '内容版本、文件下发与交互示意图推送' },
+  '/content/poetry': {
+    group: '云端控制',
+    title: '古诗词内容',
+    description: '按册 / 篇目编辑正文、断句、注释与赏析，发布即下发',
+  },
+  '/content/formula': {
+    group: '云端控制',
+    title: '公式大全',
+    description: '按学科 / 板块编辑公式条目，发布即下发',
+  },
   '/control/history': { group: '云端控制', title: '发布记录', description: '云端配置的修订历史' },
   '/feedback': { group: '意见反馈', title: '反馈收件箱', description: '用户的建议、问题与内容纠错' },
   '/team': { group: '团队与权限', title: '成员', description: '控制台账号与角色管理' },

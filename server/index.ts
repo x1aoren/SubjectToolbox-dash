@@ -20,6 +20,8 @@ import { systemRoutes } from './routes/system.js'
 import { toolSyncRoutes } from './routes/tool-sync.js'
 import { clientRoutes } from './routes/client.js'
 import { contentRoutes } from './routes/content.js'
+import { poetryRoutes } from './routes/poetry.js'
+import { formulaRoutes } from './routes/formula.js'
 import { ensureContentBaseline } from './content-domain.js'
 import { ensureDefaultCourses } from './schedule-domain.js'
 
@@ -138,6 +140,8 @@ async function main(): Promise<void> {
   await app.register(toolSyncRoutes)
   await app.register(clientRoutes)
   await app.register(contentRoutes)
+  await app.register(poetryRoutes)
+  await app.register(formulaRoutes)
 
   // 内容基线（APK 内置版本）必须存在，否则第一版内容发布时无法推算版本号
   ensureContentBaseline()

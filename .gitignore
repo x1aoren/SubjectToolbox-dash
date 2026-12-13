@@ -23,3 +23,5 @@ data/initial-client-key.txt
 .temp/
 data-sched/
 data-device/
+# 云端内容的 blob（按 sha256 落盘，运行时数据，发布后由数据库引用）
+data/content/
