@@ -14,7 +14,7 @@ mkdirSync(DATA_DIR, { recursive: true })
 mkdirSync(UPLOAD_DIR, { recursive: true })
 mkdirSync(dirname(DB_PATH), { recursive: true })
 
-export const SCHEMA = `
+export const SCHEMA_TABLES = `
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
@@ -52,7 +52,6 @@ CREATE TABLE IF NOT EXISTS user_permissions (
   granted_at TEXT NOT NULL,
   PRIMARY KEY (user_id, permission)
 );
-CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions(user_id);
 
 /* 通知中心的已读进度（按账号保存，不依赖浏览器） */
 CREATE TABLE IF NOT EXISTS notification_reads (
@@ -69,7 +68,6 @@ CREATE TABLE IF NOT EXISTS sessions (
   ip TEXT,
   user_agent TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
 CREATE TABLE IF NOT EXISTS api_keys (
   id TEXT PRIMARY KEY,
@@ -122,9 +120,6 @@ CREATE TABLE IF NOT EXISTS devices (
   content_version INTEGER NOT NULL DEFAULT 0,
   content_reported_at TEXT NOT NULL DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_at);
-CREATE INDEX IF NOT EXISTS idx_devices_version ON devices(app_version);
-CREATE INDEX IF NOT EXISTS idx_devices_channel ON devices(channel);
 
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -138,10 +133,6 @@ CREATE TABLE IF NOT EXISTS events (
   occurred_at TEXT NOT NULL,
   received_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_events_time ON events(occurred_at);
-CREATE INDEX IF NOT EXISTS idx_events_name_time ON events(name, occurred_at);
-CREATE INDEX IF NOT EXISTS idx_events_device ON events(sn, occurred_at);
-CREATE INDEX IF NOT EXISTS idx_events_tool ON events(tool_id, occurred_at);
 
 CREATE TABLE IF NOT EXISTS errors (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -157,9 +148,6 @@ CREATE TABLE IF NOT EXISTS errors (
   resolved_at TEXT,
   resolved_by TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_errors_time ON errors(occurred_at);
-CREATE INDEX IF NOT EXISTS idx_errors_sig ON errors(signature);
-CREATE INDEX IF NOT EXISTS idx_errors_resolved ON errors(resolved);
 
 CREATE TABLE IF NOT EXISTS feedback (
   id TEXT PRIMARY KEY,
@@ -182,9 +170,6 @@ CREATE TABLE IF NOT EXISTS feedback (
   merged_into TEXT,
   merged_at TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status);
-CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
-CREATE INDEX IF NOT EXISTS idx_feedback_device ON feedback(sn);
 
 CREATE TABLE IF NOT EXISTS feedback_messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -196,7 +181,6 @@ CREATE TABLE IF NOT EXISTS feedback_messages (
   internal INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_feedback_messages ON feedback_messages(feedback_id);
 
 CREATE TABLE IF NOT EXISTS device_tool_overrides (
   sn TEXT NOT NULL,
@@ -208,7 +192,6 @@ CREATE TABLE IF NOT EXISTS device_tool_overrides (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (sn, tool_id)
 );
-CREATE INDEX IF NOT EXISTS idx_overrides_sn ON device_tool_overrides(sn);
 
 /* 分组级工具开关：优先于全局、低于单设备；保存即生效，不需要发布修订 */
 CREATE TABLE IF NOT EXISTS device_group_tool_overrides (
@@ -222,7 +205,6 @@ CREATE TABLE IF NOT EXISTS device_group_tool_overrides (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (group_id, tool_id)
 );
-CREATE INDEX IF NOT EXISTS idx_group_overrides_group ON device_group_tool_overrides(group_id);
 
 /* ---- 作息表：课程段 / 课间段，以及分时段工具开关 ----
  * 时间一律按学校本地时区（Asia/Shanghai）的「当天第几分钟」保存，
@@ -240,7 +222,6 @@ CREATE TABLE IF NOT EXISTS schedule_segments (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_schedule_segments_start ON schedule_segments(start_minute);
 
 /* 分时段工具开关：scope=global 时 group_id 固定为空串；scope=group 时指向 device_groups。
  * 一行代表「某个时段内明确停用/启用某个工具」，没有行表示沿用默认（可用）。
@@ -256,8 +237,6 @@ CREATE TABLE IF NOT EXISTS schedule_tool_rules (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (scope, group_id, segment_id, tool_id)
 );
-CREATE INDEX IF NOT EXISTS idx_schedule_rules_scope ON schedule_tool_rules(scope, group_id);
-CREATE INDEX IF NOT EXISTS idx_schedule_rules_segment ON schedule_tool_rules(segment_id);
 
 /* ---- 课程表：课程目录 + 星期×课程段的课程 + 课程级工具开关 ----
  * 课程只填进「课程段」；同一个课程段在不同星期可以上不同课程。
@@ -282,8 +261,6 @@ CREATE TABLE IF NOT EXISTS schedule_course_entries (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (group_id, weekday, segment_id)
 );
-CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id);
-CREATE INDEX IF NOT EXISTS idx_schedule_entries_group ON schedule_course_entries(group_id);
 
 CREATE TABLE IF NOT EXISTS schedule_course_tool_rules (
   course_id TEXT NOT NULL,
@@ -294,7 +271,6 @@ CREATE TABLE IF NOT EXISTS schedule_course_tool_rules (
   updated_at TEXT NOT NULL,
   PRIMARY KEY (course_id, tool_id)
 );
-CREATE INDEX IF NOT EXISTS idx_course_rules_course ON schedule_course_tool_rules(course_id);
 
 CREATE TABLE IF NOT EXISTS client_tools (
   tool_id TEXT PRIMARY KEY,
@@ -314,7 +290,6 @@ CREATE TABLE IF NOT EXISTS device_tools (
   last_reported_at TEXT NOT NULL,
   PRIMARY KEY (sn, tool_id)
 );
-CREATE INDEX IF NOT EXISTS idx_device_tools_tool ON device_tools(tool_id);
 
 CREATE TABLE IF NOT EXISTS attachments (
   id TEXT PRIMARY KEY,
@@ -325,7 +300,6 @@ CREATE TABLE IF NOT EXISTS attachments (
   size INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_attachments_target ON attachments(target_type, target_id);
 
 CREATE TABLE IF NOT EXISTS config_revisions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -427,18 +401,75 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   ip TEXT,
   created_at TEXT NOT NULL
 );
+`
+
+/**
+ * 建索引语句：必须和建表分开、放到迁移之后执行。
+ *
+ * 索引会引用「只有迁移才补得上」的列（如 schedule_course_entries.group_id、
+ * devices.class_name、feedback.merged_into）。旧库上 `CREATE TABLE IF NOT EXISTS`
+ * 是空操作，如果把索引和建表一起跑，就会先报 `no such column` 让 db() 直接失败，
+ * runMigrations() 也就永远没有机会补列 / 重建表。因此：
+ *  - db() 打开库时只建表，索引尽力而为（失败不影响启动）；
+ *  - runMigrations() 末尾再执行一次本常量，那时列与表都已就绪。
+ */
+export const SCHEMA_INDEXES = `
+CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_devices_last_seen ON devices(last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_devices_version ON devices(app_version);
+CREATE INDEX IF NOT EXISTS idx_devices_channel ON devices(channel);
+CREATE INDEX IF NOT EXISTS idx_events_time ON events(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_events_name_time ON events(name, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_events_device ON events(sn, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_events_tool ON events(tool_id, occurred_at);
+CREATE INDEX IF NOT EXISTS idx_errors_time ON errors(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_errors_sig ON errors(signature);
+CREATE INDEX IF NOT EXISTS idx_errors_resolved ON errors(resolved);
+CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status);
+CREATE INDEX IF NOT EXISTS idx_feedback_created ON feedback(created_at);
+CREATE INDEX IF NOT EXISTS idx_feedback_device ON feedback(sn);
+CREATE INDEX IF NOT EXISTS idx_feedback_messages ON feedback_messages(feedback_id);
+CREATE INDEX IF NOT EXISTS idx_overrides_sn ON device_tool_overrides(sn);
+CREATE INDEX IF NOT EXISTS idx_group_overrides_group ON device_group_tool_overrides(group_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_segments_start ON schedule_segments(start_minute);
+CREATE INDEX IF NOT EXISTS idx_schedule_rules_scope ON schedule_tool_rules(scope, group_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_rules_segment ON schedule_tool_rules(segment_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_entries_course ON schedule_course_entries(course_id);
+CREATE INDEX IF NOT EXISTS idx_schedule_entries_group ON schedule_course_entries(group_id);
+CREATE INDEX IF NOT EXISTS idx_course_rules_course ON schedule_course_tool_rules(course_id);
+CREATE INDEX IF NOT EXISTS idx_device_tools_tool ON device_tools(tool_id);
+CREATE INDEX IF NOT EXISTS idx_attachments_target ON attachments(target_type, target_id);
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at);
 `
 
 let instance: DatabaseSync | null = null
 
+/**
+ * 打开数据库：先建表，再尽力建索引。
+ *
+ * 索引可能引用迁移才会补上的列（旧库上 `CREATE TABLE IF NOT EXISTS` 是空操作），
+ * 所以这里建不出索引不能拦住启动；runMigrations() 末尾会再补一次。
+ */
 export function db(): DatabaseSync {
   if (!instance) {
     instance = new DatabaseSync(DB_PATH)
-    instance.exec(SCHEMA)
+    instance.exec(SCHEMA_TABLES)
     instance.exec('PRAGMA busy_timeout = 5000;')
+    try {
+      instance.exec(SCHEMA_INDEXES)
+    } catch (error) {
+      // 老库的列还没补（例如还没有 schedule_course_entries.group_id），迁移会处理，
+      // 这里只提示一句、不打印整段栈，免得升级时看起来像启动失败
+      console.warn('[db] 索引推迟到迁移之后补建：', error instanceof Error ? error.message : error)
+    }
   }
   return instance
+}
+
+/** 补建全部索引（幂等）。只能在表结构与索引依赖的列都就绪之后调用。 */
+export function ensureSchemaIndexes(): void {
+  db().exec(SCHEMA_INDEXES)
 }
 
 export function closeDb(): void {

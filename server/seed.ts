@@ -10,7 +10,15 @@ import {
   TOOLS,
   TOOL_BY_ID,
 } from './catalog.js'
-import { DATA_DIR, DEFAULT_SETTINGS, SCHEMA, db, nowIso, tx } from './db.js'
+import {
+  DATA_DIR,
+  DEFAULT_SETTINGS,
+  SCHEMA_TABLES,
+  db,
+  ensureSchemaIndexes,
+  nowIso,
+  tx,
+} from './db.js'
 import { IS_PRODUCTION } from './env.js'
 import { runMigrations } from './migrate.js'
 import { hashPassword, issueApiKey } from './auth.js'
@@ -637,7 +645,8 @@ export function seedDatabase(options: { reset: boolean }): {
     database.exec("DELETE FROM sqlite_sequence;")
     database.exec('PRAGMA foreign_keys = ON;')
   } else {
-    db().exec(SCHEMA)
+    db().exec(SCHEMA_TABLES)
+    ensureSchemaIndexes()
   }
 
   const database = db()

@@ -8,7 +8,7 @@
  *
  * 损坏的 JSON 跳过并保留原样：迁移失败不能阻止服务启动。
  */
-import { db } from './db.js'
+import { db, ensureSchemaIndexes } from './db.js'
 import { validateConfig } from './config-domain.js'
 import { normalizePermissions } from './permissions.js'
 
@@ -298,6 +298,14 @@ export function runMigrations(): MigrationResult {
     }
   } catch (error) {
     console.error('[migrate] 归一化 config_state.draft_json 失败', error)
+  }
+
+  // 4) 补建索引：索引会引用上面刚补上的列 / 刚重建的表（例如
+  //    schedule_course_entries.group_id），必须放在所有结构迁移之后。
+  try {
+    ensureSchemaIndexes()
+  } catch (error) {
+    console.error('[migrate] 补建索引失败（不影响启动，只影响查询性能）', error)
   }
 
   return result
